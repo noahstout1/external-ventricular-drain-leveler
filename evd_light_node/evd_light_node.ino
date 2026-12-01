@@ -13,7 +13,7 @@
 // out-of-range pole node can never leave a stale green on.
 //
 // Wiring (same as the bench test):
-//   ESP32 GPIO18 -> 74AHCT125 (1A -> 1Y) -> 330 ohm -> strip DIN
+//   ESP32 GPIO25 -> 74AHCT125 (1A -> 1Y) -> 330 ohm -> strip DIN
 //   5 V adapter feeds strip, ESP32 5V/VIN and 74AHCT125 VCC; all grounds common
 //   1000 uF across the strip's +5V/GND at the strip end
 //
@@ -29,7 +29,7 @@
 #include "evd_protocol.h"
 
 // ============================ CONFIGURATION ==================================
-static const int      STRIP_PIN  = 18;
+static const int      STRIP_PIN  = 25;
 static const uint16_t NUM_PIXELS = 30;
 static const uint8_t  BRIGHTNESS = 60;
 static const uint32_t FRAME_MS   = 20;

@@ -32,7 +32,7 @@ Board: **ESP32 Dev Module** (esp32 core 3.x). Open each folder as its own sketch
 | GPIO0 | Onboard BOOT button |
 | GPIO2 | Onboard LED |
 
-**Light node:** ESP32 GPIO18 → 74AHCT125 (1A → 1Y, 1OE to GND) → 330 Ω → strip DIN. One 5 V adapter feeds the strip, the ESP32's 5V/VIN pin and the 74AHCT125's VCC; all grounds common. 1000 µF across the strip's +5 V/GND at the strip end. No wires go to the other nodes: it gets everything over WiFi.
+**Light node:** ESP32 GPIO25 → 74AHCT125 (1A → 1Y, 1OE to GND) → 330 Ω → strip DIN. One 5 V adapter feeds the strip, the ESP32's 5V/VIN pin and the 74AHCT125's VCC; all grounds common. 1000 µF across the strip's +5 V/GND at the strip end. No wires go to the other nodes: it gets everything over WiFi.
 
 Optional limit switches and an e-stop: set `LIMIT_TOP_PIN`, `LIMIT_BOTTOM_PIN` and `ESTOP_PIN` (normally-closed to GND). GPIO32, GPIO33 and GPIO13 are free for these.
 
