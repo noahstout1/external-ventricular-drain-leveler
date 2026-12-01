@@ -55,6 +55,7 @@
 #include <Wire.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <WebServer.h>
 #include <math.h>
 #include <AccelStepper.h>
 #include "SparkFun_BMP581_Arduino_Library.h"
@@ -166,12 +167,16 @@ static const bool     AUTO_ON_BOOT      = false;  // safer: a person turns it on
 // --- Timing ---
 static const uint32_t STATUS_TX_MS    = 250;
 static const uint32_t STATUS_PRINT_MS = 2000;
+// WiFi devices allowed on the pole's network: tragus + light + 2 laptops/phones
+// for the status page.
+static const int      WIFI_MAX_CLIENTS = EVD_MAX_CLIENTS + 2;
 static const int      MAX_READ_ERRORS = 5;        // consecutive, before fault
 // =============================================================================
 
 AccelStepper stepper(AccelStepper::DRIVER, STEP_PIN, DIR_PIN);
 BMP581 sensEvd;
 WiFiUDP udp;
+WebServer web(80);   // laptop status page: http://192.168.4.1
 
 // ---- EVD (local) sensor ----
 bool     evdOk = false;
@@ -223,6 +228,7 @@ bool     tarePendingByUser = false;  // false = the power-up tare
 uint32_t tarePendingSinceMs = 0, lastTareTryMs = 0;
 double tareOffsetPa = 0;
 float  tareTempTragus = 0, tareTempEvd = 0;
+uint32_t tareDoneMs = 0;           // when the last tare happened
 
 // ---- Measurement outputs ----
 float    heightErrCm = 0, noiseCm = 0;   // noiseCm = 1-sigma uncertainty of the average
@@ -603,6 +609,7 @@ bool doTare(bool force) {
   tareTempTragus = tragus.temperatureC;
   tareTempEvd    = tEvd;
   calibrated     = true;
+  tareDoneMs     = millis();
   computeOutput(millis());
   Serial.printf("** TARE DONE after waiting %lu s - current height is now 'level'\n",
                 (unsigned long)waitedS);
@@ -1203,6 +1210,114 @@ void updateLed(uint32_t now) {
 }
 
 // --------------------------------- Main --------------------------------------
+// --------------------------- Laptop status page ------------------------------
+// Join the pole's WiFi network (EVD_WIFI_SSID / EVD_WIFI_PASS) from a laptop or
+// phone and open http://192.168.4.1. The page asks for /status once a second.
+// It only SHOWS the system state: nothing on the page can move the pole.
+
+static const char STATUS_PAGE[] PROGMEM = R"HTML(<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EVD Leveler</title>
+<style>
+body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#f2f4f7;color:#1d2433}
+header{background:#1d2433;color:#fff;padding:14px 18px;font-size:20px;font-weight:600}
+#link{float:right;font-size:14px;font-weight:400;margin-top:4px}
+main{max-width:760px;margin:0 auto;padding:14px;display:grid;gap:12px;grid-template-columns:1fr 1fr}
+.card{background:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px #0002}
+.wide{grid-column:1/-1}
+h2{margin:0 0 10px;font-size:15px;color:#5a6478;text-transform:uppercase;letter-spacing:.04em}
+.row{display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:16px}
+.b{padding:3px 10px;border-radius:12px;font-weight:600;font-size:14px;color:#fff;background:#8a93a5}
+.g{background:#1f9d55}.r{background:#d64545}.y{background:#d69e2e}.k{background:#8a93a5}
+.big{font-size:22px;font-weight:600}.sub{color:#5a6478;font-size:14px}
+@media(max-width:560px){main{grid-template-columns:1fr}}
+</style></head><body>
+<header>EVD Leveler <span id="link">connecting...</span></header>
+<main>
+<div class="card wide"><div class="big" id="msg">--</div><div class="sub" id="err">--</div></div>
+<div class="card"><h2>Tragus sensor</h2>
+ <div class="row">Connected <span class="b" id="tl">--</span></div>
+ <div class="row">Sensor <span class="b" id="ts">--</span></div>
+ <div class="row sub">Pressure / temp <span id="tv">--</span></div></div>
+<div class="card"><h2>EVD sensor</h2>
+ <div class="row">Connected <span class="b" id="el">--</span></div>
+ <div class="row">Sensor <span class="b" id="es">--</span></div>
+ <div class="row sub">Pressure / temp <span id="ev">--</span></div></div>
+<div class="card"><h2>Tare</h2>
+ <div class="row">Both sensors tared <span class="b" id="tare">--</span></div>
+ <div class="row sub" id="tared">--</div></div>
+<div class="card"><h2>Automatic correction</h2>
+ <div class="row">Auto mode <span class="b" id="auto">--</span></div>
+ <div class="row">State <span id="st">--</span></div>
+ <div class="row sub">Pole position <span id="pole">--</span></div></div>
+</main>
+<script>
+function $(i){return document.getElementById(i)}
+function badge(i,txt,c){var e=$(i);e.textContent=txt;e.className='b '+c}
+function ago(s){return s<90?s+' s ago':Math.round(s/60)+' min ago'}
+var lastOk=0;
+async function tick(){
+ try{
+  var r=await fetch('/status',{cache:'no-store'});var d=await r.json();lastOk=Date.now();
+  $('link').textContent='live';
+  $('msg').textContent=d.msg;$('err').textContent=d.err;
+  var t=d.tragus;
+  badge('tl',t.link?'Yes':(t.seen?'Lost':'No'),t.link?'g':'r');
+  badge('ts',!t.link?'--':(t.ok?'OK':'Not responding'),!t.link?'k':(t.ok?'g':'r'));
+  $('tv').textContent=t.link&&t.ok?t.p.toFixed(1)+' Pa / '+t.t.toFixed(1)+' C':'--';
+  var e=d.evd;
+  badge('el',e.found?'Yes':'No',e.found?'g':'r');
+  badge('es',e.ok?'OK':'Not responding',e.ok?'g':'r');
+  $('ev').textContent=e.ok?e.p.toFixed(1)+' Pa / '+e.t.toFixed(1)+' C':'--';
+  var a=d.tare;
+  if(a.done&&!a.drift){badge('tare','Yes','g');$('tared').textContent='Tared '+ago(a.agoS);}
+  else if(a.done&&a.drift){badge('tare','Re-tare','r');$('tared').textContent='Temperature changed since the tare '+ago(a.agoS)+': level by hand, then tare';}
+  else if(a.pending){badge('tare','Waiting','y');$('tared').textContent='Waiting '+a.waitS+' s: '+(a.blocker||'taring now');}
+  else{badge('tare','No','r');$('tared').textContent='Level by hand, then click the button once';}
+  badge('auto',d.auto?'ON':'OFF',d.auto?'g':'k');
+  $('st').textContent=d.state;
+  $('pole').textContent=(d.pole>=0?'+':'')+d.pole.toFixed(1)+' mm';
+ }catch(x){}
+ if(Date.now()-lastOk>3000){$('link').textContent='NO CONNECTION to pole';}
+}
+setInterval(tick,1000);tick();
+</script></body></html>)HTML";
+
+void handleStatusJson() {
+  uint32_t now = millis();
+  char msgBuf[80], err[32], json[900];
+  const char* msg = statusMessage(now, msgBuf, sizeof(msgBuf));
+  errorText(err, sizeof(err), heightErrCm, measFlags, TARGET_CM);
+  bool tLink = linkOk(now);
+  bool tOk   = tLink && (tragus.flags & TF_SENSOR_OK);
+  bool eOk   = evdHealthy() && lastEvdReadMs != 0;
+  const char* blocker = tarePending ? tareBlocker(false) : nullptr;
+  snprintf(json, sizeof(json),
+    "{\"auto\":%s,\"state\":\"%s\",\"msg\":\"%s\",\"err\":\"%s\",\"pole\":%.2f,"
+    "\"tragus\":{\"link\":%s,\"seen\":%s,\"ok\":%s,\"p\":%.2f,\"t\":%.2f},"
+    "\"evd\":{\"found\":%s,\"ok\":%s,\"p\":%.2f,\"t\":%.2f},"
+    "\"tare\":{\"done\":%s,\"pending\":%s,\"drift\":%s,\"agoS\":%lu,\"waitS\":%lu,"
+    "\"blocker\":\"%s\"}}",
+    autoEnabled ? "true" : "false", stateText(state), msg, err, posMm(),
+    tLink ? "true" : "false", haveTragus ? "true" : "false", tOk ? "true" : "false",
+    tragus.pressurePa, tragus.temperatureC,
+    evdOk ? "true" : "false", eOk ? "true" : "false", pEvd, tEvd,
+    calibrated ? "true" : "false", tarePending ? "true" : "false",
+    (measFlags & MF_TEMP_DRIFT) ? "true" : "false",
+    (unsigned long)(calibrated ? (now - tareDoneMs) / 1000 : 0),
+    (unsigned long)(tarePending ? (now - tarePendingSinceMs) / 1000 : 0),
+    blocker ? blocker : "");
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", json);
+}
+
+void startWebServer() {
+  web.on("/", []() { web.send_P(200, "text/html", STATUS_PAGE); });
+  web.on("/status", handleStatusJson);
+  web.onNotFound([]() { web.send(404, "text/plain", "Not found"); });
+  web.begin();
+}
+
 void setup() {
   // Large TX buffer so status prints never block the stepper loop.
   Serial.setTxBufferSize(1024);
@@ -1231,13 +1346,16 @@ void setup() {
 
   WiFi.mode(WIFI_AP);
   WiFi.setSleep(false);
-  // Only the tragus node and the light node may join.
-  if (!WiFi.softAP(EVD_WIFI_SSID, EVD_WIFI_PASS, EVD_WIFI_CHANNEL, 0, EVD_MAX_CLIENTS)) {
+  // Tragus node, light node, plus up to 2 laptops/phones for the status page.
+  if (!WiFi.softAP(EVD_WIFI_SSID, EVD_WIFI_PASS, EVD_WIFI_CHANNEL, 0, WIFI_MAX_CLIENTS)) {
     Serial.println("** WiFi could NOT start - restart the board");
   }
   udp.begin(EVD_UDP_PORT_POLE);
+  startWebServer();
   Serial.printf("WiFi network \"%s\" ready - waiting for tragus and light nodes\n",
                 EVD_WIFI_SSID);
+  Serial.printf("Laptop status page: join \"%s\", then open http://%s\n",
+                EVD_WIFI_SSID, WiFi.softAPIP().toString().c_str());
 
   state = autoEnabled ? AS_IDLE : AS_AUTO_OFF;
   if (ESTOP_PIN >= 0 && estop()) enterFault(AF_ESTOP, "E-STOP active at boot");
@@ -1276,6 +1394,9 @@ void loop() {
   safetyChecks(now);
   controlStep(now);
   serviceTare(now);
+  stepper.run();
+
+  web.handleClient();       // laptop status page (returns at once if no request)
   stepper.run();
 
   handleSerial();

@@ -43,6 +43,21 @@ Optional limit switches and an e-stop: set `LIMIT_TOP_PIN`, `LIMIT_BOTTOM_PIN` a
 4. Level the EVD to the tragus by hand. Click the button once (or send `t`). If the readings aren't steady yet, the tare waits and happens by itself once they are (see *When the tare happens* below). At power-up the pole node starts one of these waiting tares automatically (forced after 5 min if the readings never settle).
 5. Double-click the button (or send `a`) to turn automatic correction on. Double-click again to turn it off.
 
+## Laptop status page
+Watch the system from a laptop or phone, no cable needed:
+1. Join the WiFi network `EVD-LEVELER-01` (password in `evd_protocol.h`). Windows will say "No internet"; that's expected.
+2. Open **http://192.168.4.1** in a browser. It updates every second.
+
+| Card | Shows |
+|---|---|
+| Top line | The same message as the Serial Monitor's last column, plus how far the EVD is HIGH/LOW |
+| Tragus sensor | Connected (Yes / Lost / No), sensor OK or not responding, pressure and temperature |
+| EVD sensor | Found on I2C, sensor OK or not responding, pressure and temperature |
+| Tare | Yes (and how long ago), Waiting (and what it is waiting for), Re-tare (temperature drifted), or No |
+| Automatic correction | Auto ON/OFF, state, pole position |
+
+The page is view-only: it can't move the pole or change settings. Up to 2 laptops/phones can join alongside the tragus and light nodes. If the header says **NO CONNECTION to pole**, the laptop has left the network (Windows sometimes switches back to a network with internet).
+
 ## Status light
 The pole node picks the colour and broadcasts it 4 times a second; the light node only displays it.
 
