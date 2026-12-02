@@ -38,6 +38,10 @@ static const uint32_t STATUS_PRINT_MS   = 2000;
 static const float    LEVEL_BAND_CM     = 0.5f;  // shown as "level"; match TARGET_CM on pole
 static const uint32_t WIFI_RETRY_MS     = 10000; // a WiFi join can take several s
 static const uint32_t POLE_TIMEOUT_MS   = 2000;
+// WiFi can still report "connected" after the pole reboots (its new network
+// doesn't know us). The pole broadcasts status 4x/s, so this long without a
+// status packet while "connected" means the link is dead: rejoin.
+static const uint32_t POLE_SILENT_REJOIN_MS = 6000;
 static const int      MAX_READ_ERRORS   = 5;     // consecutive, before re-init
 // =============================================================================
 
@@ -60,6 +64,8 @@ uint32_t lastPoleStatusMs = 0;
 bool rawLogging = false;
 bool poleWasOk = false;          // to announce link changes once
 uint32_t lastSampleMs = 0, lastPrintMs = 0, lastWifiAttemptMs = 0, lastInitTryMs = 0;
+bool     wifiWasConnected = false;
+uint32_t poleHeardOrJoinedMs = 0;  // last pole status, or when WiFi last connected
 
 // ------------------------------- Sensor --------------------------------------
 float configureSensor(BMP581& s, const char* name) {
@@ -135,8 +141,16 @@ bool readSensor() {
 
 // -------------------------------- Network ------------------------------------
 void maintainWifi(uint32_t now) {
-  if (WiFi.status() == WL_CONNECTED) return;
-  if (lastWifiAttemptMs != 0 && now - lastWifiAttemptMs < WIFI_RETRY_MS) return;
+  bool connected = WiFi.status() == WL_CONNECTED;
+  if (connected && !wifiWasConnected) poleHeardOrJoinedMs = now;  // give the pole time to speak
+  wifiWasConnected = connected;
+  if (connected) {
+    if (now - poleHeardOrJoinedMs < POLE_SILENT_REJOIN_MS) return;
+    Serial.println("** WiFi connected but pole is silent (pole restarted?) - rejoining");
+  } else if (lastWifiAttemptMs != 0 && now - lastWifiAttemptMs < WIFI_RETRY_MS) {
+    return;
+  }
+  wifiWasConnected = false;
   lastWifiAttemptMs = now;
   WiFi.disconnect();
   WiFi.begin(EVD_WIFI_SSID, EVD_WIFI_PASS);
@@ -168,6 +182,7 @@ void receiveStatus(uint32_t now) {
     poleStatus = p;
     havePoleStatus = true;
     lastPoleStatusMs = now;
+    poleHeardOrJoinedMs = now;
   }
 }
 
