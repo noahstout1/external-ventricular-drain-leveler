@@ -36,12 +36,19 @@ static const int LED_PIN = 2;                // onboard LED on most DevKits; -1 
 // --- Timing ---
 static const uint32_t STATUS_PRINT_MS   = 2000;
 static const float    LEVEL_BAND_CM     = 0.5f;  // shown as "level"; match TARGET_CM on pole
-static const uint32_t WIFI_RETRY_MS     = 10000; // a WiFi join can take several s
 static const uint32_t POLE_TIMEOUT_MS   = 2000;
+// While not connected, the ESP32 keeps retrying the join on its own (auto-
+// reconnect). Only if that has not worked for this long do we restart the
+// radio. A join (scan + WPA2 + DHCP) normally takes 2-5 s.
+static const uint32_t WIFI_JOIN_TIMEOUT_MS  = 12000;
 // WiFi can still report "connected" after the pole reboots (its new network
 // doesn't know us). The pole broadcasts status 4x/s, so this long without a
-// status packet while "connected" means the link is dead: rejoin.
-static const uint32_t POLE_SILENT_REJOIN_MS = 6000;
+// status packet while "connected" means the link is dead: restart the radio.
+static const uint32_t POLE_SILENT_REJOIN_MS = 8000;
+// Lower transmit power = smaller current spikes on battery (fewer brownouts)
+// and still plenty of range for nodes in the same room. Raise to
+// WIFI_POWER_19_5dBm if the nodes are ever far apart.
+static const wifi_power_t WIFI_TX_POWER = WIFI_POWER_11dBm;
 static const int      MAX_READ_ERRORS   = 5;     // consecutive, before re-init
 // =============================================================================
 
@@ -63,9 +70,12 @@ uint32_t lastPoleStatusMs = 0;
 
 bool rawLogging = false;
 bool poleWasOk = false;          // to announce link changes once
-uint32_t lastSampleMs = 0, lastPrintMs = 0, lastWifiAttemptMs = 0, lastInitTryMs = 0;
+uint32_t lastSampleMs = 0, lastPrintMs = 0, lastInitTryMs = 0;
 bool     wifiWasConnected = false;
+uint32_t wifiChangedMs = 0;        // WiFi last connected, dropped or restarted
 uint32_t poleHeardOrJoinedMs = 0;  // last pole status, or when WiFi last connected
+uint32_t wifiRestarts = 0;
+volatile uint8_t lastDisconnectReason = 0;  // set from the WiFi event task
 
 // ------------------------------- Sensor --------------------------------------
 float configureSensor(BMP581& s, const char* name) {
@@ -140,20 +150,62 @@ bool readSensor() {
 }
 
 // -------------------------------- Network ------------------------------------
+// Why we never call WiFi.disconnect() and then WiFi.begin() straight away:
+// disconnect() finishes in the background, and its "left voluntarily" event
+// can arrive after the new begin(). The ESP32 core then marks the station as
+// disconnected and does NOT auto-reconnect, so the tragus could sit off the
+// network (flashing red) until it was power-cycled, and every retry repeated
+// the same race. Now auto-reconnect handles normal drops, and when we must
+// start over we switch the radio fully off and on, which leaves no event
+// pending.
+void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    lastDisconnectReason = info.wifi_sta_disconnected.reason;
+  }
+}
+
+void startWifi(uint32_t now) {
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);              // lower latency, don't miss status broadcasts
+  WiFi.setTxPower(WIFI_TX_POWER);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(EVD_WIFI_SSID, EVD_WIFI_PASS);
+  udp.stop();                        // fresh socket for the new connection
+  udp.begin(EVD_UDP_PORT_TRAGUS);
+  wifiWasConnected = false;
+  wifiChangedMs = now;
+}
+
+void restartWifi(const char* why) {
+  wifiRestarts++;
+  Serial.printf("** %s - restarting WiFi (last drop reason %u)\n", why,
+                (unsigned)lastDisconnectReason);
+  WiFi.mode(WIFI_OFF);               // stops the driver: nothing left pending
+  delay(200);
+  startWifi(millis());
+}
+
 void maintainWifi(uint32_t now) {
   bool connected = WiFi.status() == WL_CONNECTED;
-  if (connected && !wifiWasConnected) poleHeardOrJoinedMs = now;  // give the pole time to speak
-  wifiWasConnected = connected;
-  if (connected) {
-    if (now - poleHeardOrJoinedMs < POLE_SILENT_REJOIN_MS) return;
-    Serial.println("** WiFi connected but pole is silent (pole restarted?) - rejoining");
-  } else if (lastWifiAttemptMs != 0 && now - lastWifiAttemptMs < WIFI_RETRY_MS) {
+  if (connected != wifiWasConnected) {
+    wifiWasConnected = connected;
+    wifiChangedMs = now;
+    if (connected) {
+      poleHeardOrJoinedMs = now;     // give the pole time to speak
+      Serial.printf("** Joined pole WiFi as %s\n", WiFi.localIP().toString().c_str());
+    } else {
+      Serial.printf("** WiFi dropped (reason %u) - rejoining\n",
+                    (unsigned)lastDisconnectReason);
+    }
+  }
+  if (!connected) {
+    // Auto-reconnect keeps trying; only start over if it is getting nowhere.
+    if (now - wifiChangedMs >= WIFI_JOIN_TIMEOUT_MS) restartWifi("Could not join pole WiFi");
     return;
   }
-  wifiWasConnected = false;
-  lastWifiAttemptMs = now;
-  WiFi.disconnect();
-  WiFi.begin(EVD_WIFI_SSID, EVD_WIFI_PASS);
+  if (now - poleHeardOrJoinedMs >= POLE_SILENT_REJOIN_MS) {
+    restartWifi("WiFi connected but pole is silent (pole restarted?)");
+  }
 }
 
 void sendSample(bool ok) {
@@ -273,6 +325,9 @@ void printDetail() {
   Serial.printf("WiFi %s  IP %s  RSSI %d dBm  tx seq %lu\n",
                 WiFi.status() == WL_CONNECTED ? "connected" : "down",
                 WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)txSeq);
+  Serial.printf("WiFi restarts %lu  last drop reason %u  reset cause %d\n",
+                (unsigned long)wifiRestarts, (unsigned)lastDisconnectReason,
+                (int)esp_reset_reason());
   Serial.println("----------------------------");
 }
 
@@ -305,16 +360,18 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\n===== EVD LEVELER - TRAGUS NODE =====");
+  // A brownout means the battery/regulator sagged when WiFi transmitted.
+  if (esp_reset_reason() == ESP_RST_BROWNOUT) {
+    Serial.println("** Last reset was a BROWNOUT - check the battery / power wiring");
+  }
   if (LED_PIN >= 0) pinMode(LED_PIN, OUTPUT);
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
   Wire.setClock(I2C_CLOCK_HZ);
   sensorOk = initSensor();
 
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);          // lower latency
-  WiFi.setAutoReconnect(true);
-  udp.begin(EVD_UDP_PORT_TRAGUS);
+  WiFi.onEvent(onWifiEvent);
+  startWifi(millis());
   printHelp();
 }
 
