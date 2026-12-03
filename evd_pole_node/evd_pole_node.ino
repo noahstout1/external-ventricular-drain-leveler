@@ -541,7 +541,14 @@ void computeOutput(uint32_t now) {
 
   bool valid = calibrated;
   if (noiseCm > MAX_NOISE_CM) { measFlags |= MF_NOISY; valid = false; }
-  if (fabsf(heightErrCm) > MAX_PLAUSIBLE_CM) { measFlags |= MF_IMPLAUSIBLE; valid = false; }
+  // Before a tare the "error" still contains the two sensors' factory offset
+  // (often tens of cm), so it is meaningless and must not raise IMPLAUSIBLE:
+  // that turned the light flashing red right after power-up, before anyone
+  // could tare. Untared data is already never acted on (valid = calibrated,
+  // and measDangerous() stops motion while uncalibrated).
+  if (calibrated && fabsf(heightErrCm) > MAX_PLAUSIBLE_CM) {
+    measFlags |= MF_IMPLAUSIBLE; valid = false;
+  }
   if (calibrated &&
       (fabsf(tragus.temperatureC - tareTempTragus) > MAX_TEMP_DRIFT_FROM_TARE_C ||
        fabsf(tEvd - tareTempEvd) > MAX_TEMP_DRIFT_FROM_TARE_C)) {
@@ -667,6 +674,18 @@ void enterFault(uint16_t f, const char* why) {
   Serial.printf("** FAULT: %s. Motor stopped. Fix the cause, then send 'c'.\n", why);
 }
 
+// Clear latched faults (serial 'c' or the laptop page's Clear fault button).
+// Never moves the pole. Returns false if the E-stop is still pressed, which
+// re-enters the fault at once.
+bool clearFault(const char* by) {
+  latchedFaults = 0;
+  if (estop()) { enterFault(AF_ESTOP, "E-STOP still pressed"); return false; }
+  driverEnable(HOLD_WHEN_IDLE);
+  state = autoEnabled ? AS_IDLE : AS_AUTO_OFF;
+  Serial.printf("** Fault cleared (%s)\n", by);
+  return true;
+}
+
 // Data good enough to *move* on (MF_VALID already implies calibrated + no faults).
 bool measActionable() { return (measFlags & MF_VALID) != 0; }
 // Data so bad that motion in progress must stop.
@@ -696,6 +715,28 @@ bool requestMoveTo(float tgtMm, bool automatic) {
   driverEnable(true);
   stepper.moveTo(lroundf(tgtMm * STEPS_PER_MM));
   return true;
+}
+
+// Manual move by a person (serial "u 5"/"d 5", or the laptop page). mm > 0 is
+// up. Returns nullptr if the move started, otherwise why it was refused.
+const char* manualMove(float mm) {
+  if (autoEnabled)     return "Turn auto off first (double-click the button)";
+  if (state == AS_FAULT) return "Clear the fault first";
+  if (!(fabsf(mm) >= 0.1f && fabsf(mm) <= 50.0f)) return "Amount must be 0.1 to 50 mm";
+  float tgt = posMm() + mm;
+  if (tgt > SOFT_LIMIT_UP_MM || tgt < -SOFT_LIMIT_DOWN_MM) return "Beyond allowed travel";
+  if (mm > 0 && topLimit())    return "Top limit switch pressed";
+  if (mm < 0 && bottomLimit()) return "Bottom limit switch pressed";
+  if (!requestMoveTo(tgt, false)) return "E-stop active";
+  Serial.printf("** Moving pole %s %.1f mm\n", mm > 0 ? "UP" : "DOWN", fabsf(mm));
+  return nullptr;
+}
+
+// Immediate stop (serial 's', or the laptop page).
+void stopPole() {
+  halt();
+  if (state == AS_MOVING) state = AS_IDLE;
+  Serial.println("** Stopped");
 }
 
 // One correction step based on the current error.
@@ -945,7 +986,7 @@ uint32_t cooldownLeftS(uint32_t now) {
 
 // The one thing a person most needs to know right now.
 const char* statusMessage(uint32_t now, char* buf, size_t n) {
-  if (state == AS_FAULT) { snprintf(buf, n, "FAULT: %s (send 'c' after fixing)", faultReason); return buf; }
+  if (state == AS_FAULT) { snprintf(buf, n, "FAULT: %s (clear it after fixing)", faultReason); return buf; }
   if (tarePending) return "Waiting for steady readings, then tares (click = tare now)";
   const char* issue = issueText(measFlags, 0);
   if (issue) return issue;
@@ -1095,22 +1136,13 @@ void handleCommand(String cmd) {
     case 'T': doTare(true); break;
     case 'a': setAuto(!autoEnabled); break;
     case 'u': case 'd': {
-      if (autoEnabled) { Serial.println("** Turn auto off first (double-click or 'a')"); break; }
-      if (state == AS_FAULT) { Serial.println("** Clear the fault first ('c')"); break; }
       if (arg <= 0 || arg > 50) { Serial.println("** Usage: u 5  (moves 5 mm, max 50)"); break; }
-      float tgt = posMm() + (c == 'u' ? arg : -arg);
-      if (requestMoveTo(tgt, false))
-        Serial.printf("** Moving pole %s %.1f mm\n", c == 'u' ? "UP" : "DOWN", arg);
+      const char* why = manualMove(c == 'u' ? arg : -arg);
+      if (why) Serial.printf("** Can't move: %s\n", why);
       break;
     }
-    case 's': halt(); if (state == AS_MOVING) state = AS_IDLE; Serial.println("** Stopped"); break;
-    case 'c':
-      latchedFaults = 0;
-      if (estop()) { enterFault(AF_ESTOP, "E-STOP still pressed"); break; }
-      driverEnable(HOLD_WHEN_IDLE);
-      state = autoEnabled ? AS_IDLE : AS_AUTO_OFF;
-      Serial.println("** Fault cleared");
-      break;
+    case 's': stopPole(); break;
+    case 'c': clearFault("serial"); break;
     case 'z':
       if (isMoving()) { Serial.println("** Stop first ('s')"); break; }
       stepper.setCurrentPosition(0);
@@ -1213,7 +1245,10 @@ void updateLed(uint32_t now) {
 // --------------------------- Laptop status page ------------------------------
 // Join the pole's WiFi network (EVD_WIFI_SSID / EVD_WIFI_PASS) from a laptop or
 // phone and open http://192.168.4.1. The page asks for /status once a second.
-// It only SHOWS the system state: nothing on the page can move the pole.
+// It shows the system state and has the same manual controls as the serial
+// monitor: Clear fault (POST /clear, like 'c'), move up/down by an amount
+// (POST /move?mm=5, like "u 5"/"d 5", auto must be OFF) and Stop (POST /stop,
+// like 's'). Anyone on the pole's WiFi can use them: keep the password private.
 
 static const char STATUS_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1231,10 +1266,20 @@ h2{margin:0 0 10px;font-size:15px;color:#5a6478;text-transform:uppercase;letter-
 .g{background:#1f9d55}.r{background:#d64545}.y{background:#d69e2e}.k{background:#8a93a5}
 .big{font-size:22px;font-weight:600}.sub{color:#5a6478;font-size:14px}
 @media(max-width:560px){main{grid-template-columns:1fr}}
+#fault{display:none;border-left:6px solid #d64545}
+button{font:inherit;font-weight:600;color:#fff;background:#d64545;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;margin-top:10px}
+button:disabled{background:#8a93a5;cursor:default}
+button.mv{background:#2b6cb0;margin-right:8px}button.st{background:#1d2433}
+input{font:inherit;width:80px;padding:8px;border:1px solid #c5cbd6;border-radius:8px}
 </style></head><body>
 <header>EVD Leveler <span id="link">connecting...</span></header>
 <main>
 <div class="card wide"><div class="big" id="msg">--</div><div class="sub" id="err">--</div></div>
+<div class="card wide" id="fault"><h2>Fault</h2>
+ <div id="freason">--</div>
+ <div class="sub">Fix the cause first. Clearing does not move the pole.</div>
+ <button id="clr" onclick="clearFault()">Clear fault</button>
+ <div class="sub" id="cres"></div></div>
 <div class="card"><h2>Tragus sensor</h2>
  <div class="row">Connected <span class="b" id="tl">--</span></div>
  <div class="row">Sensor <span class="b" id="ts">--</span></div>
@@ -1250,6 +1295,10 @@ h2{margin:0 0 10px;font-size:15px;color:#5a6478;text-transform:uppercase;letter-
  <div class="row">Auto mode <span class="b" id="auto">--</span></div>
  <div class="row">State <span id="st">--</span></div>
  <div class="row sub">Pole position <span id="pole">--</span></div></div>
+<div class="card wide"><h2>Move pole by hand</h2>
+ <div class="row">Amount <span><input id="amt" type="number" value="5" min="0.1" max="50" step="0.5"> mm</span></div>
+ <button class="mv" id="up" onclick="move(1)">&#9650; Up</button><button class="mv" id="dn" onclick="move(-1)">&#9660; Down</button><button class="st" onclick="post('/stop')">&#9632; Stop</button>
+ <div class="sub" id="mres">Auto must be OFF (double-click the pole button). Max 50 mm per move.</div></div>
 </main>
 <script>
 function $(i){return document.getElementById(i)}
@@ -1277,8 +1326,32 @@ async function tick(){
   badge('auto',d.auto?'ON':'OFF',d.auto?'g':'k');
   $('st').textContent=d.state;
   $('pole').textContent=(d.pole>=0?'+':'')+d.pole.toFixed(1)+' mm';
+  $('fault').style.display=d.fault?'block':'none';
+  $('freason').textContent=d.faultReason||'';
+  $('up').disabled=$('dn').disabled=d.auto||d.fault;
  }catch(x){}
  if(Date.now()-lastOk>3000){$('link').textContent='NO CONNECTION to pole';}
+}
+async function clearFault(){
+ if(!confirm('Clear the fault? Only do this after fixing the cause.'))return;
+ var b=$('clr');b.disabled=true;$('cres').textContent='Clearing...';
+ try{
+  var r=await fetch('/clear',{method:'POST',cache:'no-store'});
+  $('cres').textContent=await r.text();
+ }catch(x){$('cres').textContent='No answer from the pole - try again';}
+ b.disabled=false;tick();
+}
+async function post(url){
+ try{
+  var r=await fetch(url,{method:'POST',cache:'no-store'});
+  $('mres').textContent=await r.text();
+ }catch(x){$('mres').textContent='No answer from the pole - try again';}
+ tick();
+}
+function move(dir){
+ var mm=parseFloat($('amt').value);
+ if(!(mm>=0.1&&mm<=50)){$('mres').textContent='Amount must be 0.1 to 50 mm';return;}
+ post('/move?mm='+(dir*mm));
 }
 setInterval(tick,1000);tick();
 </script></body></html>)HTML";
@@ -1297,7 +1370,7 @@ void handleStatusJson() {
     "\"tragus\":{\"link\":%s,\"seen\":%s,\"ok\":%s,\"p\":%.2f,\"t\":%.2f},"
     "\"evd\":{\"found\":%s,\"ok\":%s,\"p\":%.2f,\"t\":%.2f},"
     "\"tare\":{\"done\":%s,\"pending\":%s,\"drift\":%s,\"agoS\":%lu,\"waitS\":%lu,"
-    "\"blocker\":\"%s\"}}",
+    "\"blocker\":\"%s\"},\"fault\":%s,\"faultReason\":\"%s\"}",
     autoEnabled ? "true" : "false", stateText(state), msg, err, posMm(),
     tLink ? "true" : "false", haveTragus ? "true" : "false", tOk ? "true" : "false",
     tragus.pressurePa, tragus.temperatureC,
@@ -1306,14 +1379,39 @@ void handleStatusJson() {
     (measFlags & MF_TEMP_DRIFT) ? "true" : "false",
     (unsigned long)(calibrated ? (now - tareDoneMs) / 1000 : 0),
     (unsigned long)(tarePending ? (now - tarePendingSinceMs) / 1000 : 0),
-    blocker ? blocker : "");
+    blocker ? blocker : "",
+    state == AS_FAULT ? "true" : "false", state == AS_FAULT ? faultReason : "");
   web.sendHeader("Cache-Control", "no-store");
   web.send(200, "application/json", json);
+}
+
+void handleClearPost() {
+  bool ok = clearFault("laptop page");
+  web.send(200, "text/plain", ok ? "Fault cleared" : "E-STOP still pressed - release it first");
+}
+
+void handleMovePost() {
+  if (!web.hasArg("mm")) { web.send(400, "text/plain", "Missing amount"); return; }
+  float mm = web.arg("mm").toFloat();
+  const char* why = manualMove(mm);
+  char msg[80];
+  if (why) snprintf(msg, sizeof(msg), "Can't move: %s", why);
+  else     snprintf(msg, sizeof(msg), "Moving %s %.1f mm", mm > 0 ? "UP" : "DOWN", fabsf(mm));
+  web.send(200, "text/plain", msg);
+}
+
+void handleStopPost() {
+  stopPole();
+  web.send(200, "text/plain", "Stopped");
 }
 
 void startWebServer() {
   web.on("/", []() { web.send_P(200, "text/html", STATUS_PAGE); });
   web.on("/status", handleStatusJson);
+  // Controls accept POST only, so a browser prefetch or a typed URL can't act.
+  web.on("/clear", HTTP_POST, handleClearPost);
+  web.on("/move",  HTTP_POST, handleMovePost);
+  web.on("/stop",  HTTP_POST, handleStopPost);
   web.onNotFound([]() { web.send(404, "text/plain", "Not found"); });
   web.begin();
 }
