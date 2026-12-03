@@ -49,6 +49,15 @@ static const uint32_t POLE_SILENT_REJOIN_MS = 8000;
 // and still plenty of range for nodes in the same room. Raise to
 // WIFI_POWER_19_5dBm if the nodes are ever far apart.
 static const wifi_power_t WIFI_TX_POWER = WIFI_POWER_11dBm;
+// --- Heat ---
+// This board sits in a closed pouch beside the BMP581, and the BMP581's
+// pressure reading shifts ~0.5 Pa (~4 cm!) per degree C. So the ESP32 is run
+// as cool as possible: 80 MHz CPU (plenty for 10 samples/s), WiFi modem sleep
+// (radio wakes for each beacon and each send instead of staying on), and the
+// CPU idles between loop passes. Together they cut its heat by well over half.
+static const uint32_t CPU_MHZ          = 80;
+static const bool     WIFI_POWER_SAVE  = true;   // false = radio always on (warmer)
+static const uint32_t LOOP_IDLE_MS     = 2;
 static const int      MAX_READ_ERRORS   = 5;     // consecutive, before re-init
 // =============================================================================
 
@@ -166,7 +175,9 @@ void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
 
 void startWifi(uint32_t now) {
   WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);              // lower latency, don't miss status broadcasts
+  // Modem sleep still receives the pole's status broadcasts (buffered until
+  // the next beacon, ~0.1 s), which is plenty for a display.
+  WiFi.setSleep(WIFI_POWER_SAVE);
   WiFi.setTxPower(WIFI_TX_POWER);
   WiFi.setAutoReconnect(true);
   WiFi.begin(EVD_WIFI_SSID, EVD_WIFI_PASS);
@@ -357,6 +368,7 @@ void updateLed(uint32_t now) {
 
 // --------------------------------- Main --------------------------------------
 void setup() {
+  setCpuFrequencyMhz(CPU_MHZ);   // first, so every peripheral starts at the final clock
   Serial.begin(115200);
   delay(300);
   Serial.println("\n===== EVD LEVELER - TRAGUS NODE =====");
@@ -407,4 +419,5 @@ void loop() {
     lastPrintMs = now;
     printStatusLine(now);
   }
+  delay(LOOP_IDLE_MS);           // let the CPU idle (less heat) instead of spinning
 }
