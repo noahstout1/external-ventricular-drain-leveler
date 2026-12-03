@@ -56,6 +56,7 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <WebServer.h>
+#include <Preferences.h>
 #include <math.h>
 #include <AccelStepper.h>
 #include "SparkFun_BMP581_Arduino_Library.h"
@@ -86,7 +87,10 @@ static const bool ESTOP_NORMALLY_CLOSED  = true;
 static const int  BUTTON_PIN       = 4;           // external button; -1 to disable
 static const int  BOOT_BUTTON_PIN  = 0;           // onboard BOOT, same actions; -1 off
 static const uint32_t BUTTON_DEBOUNCE_MS  = 30;
-static const uint32_t BUTTON_CLICK_GAP_MS = 400;  // max pause between double-click presses
+// Max pause between the two presses of a double-click. 400 ms was too short
+// for a real button: slow double-clicks became two single clicks (= tare, then
+// a FORCED tare) instead of auto on/off.
+static const uint32_t BUTTON_CLICK_GAP_MS = 700;
 static const uint32_t BUTTON_MAX_PRESS_MS = 1500; // longer holds are ignored
 static const int  LED_PIN          = 2;           // onboard LED on most DevKits; -1 off
 
@@ -120,14 +124,33 @@ static const float MAX_PLAUSIBLE_CM = 30.0f;
 // --- Temperature handling ---
 // BMP581 offset drifts ~0.5 Pa/K (typ). 0.5 Pa is ~4 cm of "fake" height, so
 // the skin-warmed tragus sensor is the biggest error source in this design.
-// Measure each sensor's coefficient on the bench and enter it here (Pa per K).
-static const float TCO_TRAGUS_PA_PER_K = 0.0f;
-static const float TCO_EVD_PA_PER_K    = 0.0f;
-// If either sensor drifts this far from its temperature at tare, the reading
-// is marked invalid (re-tare needed). Tighten/loosen after bench testing.
-// With TCO = 0, 0.5 C of drift is ~2 cm of false error. Loosen only after the
-// TCO_* values above have been measured.
+// Each sensor's coefficient (Pa per K) is MEASURED by the temperature
+// calibration ("cal start" in the serial monitor, or the laptop page) and saved
+// in flash; it loads at every boot. 0 = not calibrated (no correction).
+float TCO_TRAGUS_PA_PER_K = 0.0f;
+float TCO_EVD_PA_PER_K    = 0.0f;
+bool  tcoCalibrated = false;   // a calibration is loaded
+bool  tcoEvdFitted  = false;   // the EVD coefficient was measured too (else 0)
+// Temperatures the calibration covered. The correction is trusted only inside
+// this range (plus CAL_RANGE_MARGIN_C); outside it the reading is TEMP_DRIFT.
+float calTragusMinC = 0, calTragusMaxC = 0, calEvdMinC = 0, calEvdMaxC = 0;
+// Generous, because a short calibration covers only a fraction of a degree
+// and the pouch keeps warming on a head. Our first log (tragus 27-29 C) was
+// a clean straight line, so modest extrapolation is reasonable.
+static const float CAL_RANGE_MARGIN_C = 3.0f;
+// Without a calibration (and for the EVD sensor if its coefficient wasn't
+// measured): if a sensor drifts this far from its temperature at tare, the
+// reading is marked invalid (re-tare needed). 0.5 C is ~2 cm of false error.
 float MAX_TEMP_DRIFT_FROM_TARE_C = 0.5f;
+// Temperature calibration. The person stops it whenever they like; the panel
+// shows the running estimate and how certain it is. In our first log 3 min and
+// 0.35 C of warming already gave -1.69 +-0.04 Pa/C (16 min, 2 C: -1.71).
+static const uint32_t CAL_MIN_MS             = 60UL * 1000;       // readings needed before Finish
+static const uint32_t CAL_MAX_MS             = 90UL * 60 * 1000;  // finishes by itself after this
+static const float    CAL_MIN_TRAGUS_RANGE_C = 0.1f;  // only so the maths is defined
+static const float    CAL_MIN_EVD_RANGE_C    = 0.5f;  // EVD coefficient fitted only above this
+static const float    CAL_MAX_ABS_TCO        = 4.0f;  // Pa/K; larger = something moved
+static const float    CAL_DECORR_S           = 3.0f;  // samples closer than this aren't independent
 
 // --- When is it safe to tare? ---
 // A waiting tare happens once the readings are steady. "Steady" is judged from
@@ -194,6 +217,52 @@ bool     haveTragus = false;
 uint32_t lastTragusMs = 0;
 uint32_t lastTragusSeq = 0;
 uint16_t tragusHzX10 = 0;
+
+// ---- Temperature calibration run (see "Temperature calibration" below) ----
+struct TcoCalRun {
+  bool     running = false;
+  uint32_t startMs = 0, lastPrintMs = 0;
+  double   n = 0, s1 = 0, s2 = 0, sy = 0, s11 = 0, s22 = 0, s12 = 0, s1y = 0, s2y = 0, syy = 0;
+  float    t0T = 0, t0E = 0;
+  double   dp0 = 0;
+  float    minT = 0, maxT = 0, minE = 0, maxE = 0;
+};
+TcoCalRun calRun;
+
+// ---- Data log for the laptop page's "Download data (CSV)" ----
+// One row every LOG_PERIOD_MS, newest LOG_ROWS kept (3 s x 2400 = 2 hours,
+// ~86 KB of RAM). The pressure difference is averaged over each period.
+static const uint32_t LOG_PERIOD_MS = 3000;
+static const int      LOG_ROWS      = 2400;
+struct LogRow {
+  uint32_t ms;
+  float    tTragus, tEvd, pTragus, pEvd;
+  float    dpAvg;                // raw tragus - EVD over the period, Pa (NAN = none)
+  float    errCm, poleMm;
+  uint16_t flags;                // EvdMeasFlags
+  uint8_t  state;                // EvdActuatorState
+  uint8_t  bits;                 // LOGB_*
+};
+enum : uint8_t { LOGB_TARED = 1, LOGB_AUTO = 2, LOGB_MOVING = 4, LOGB_LINK = 8,
+                 LOGB_CAL = 16 };
+LogRow*  logBuf = nullptr;         // allocated in setup() (too big for static RAM)
+int      logCap = 0;               // rows actually allocated (may be < LOG_ROWS)
+int      logHead = 0, logCount = 0;
+uint32_t lastLogMs = 0;
+double   logDpSum = 0;
+uint32_t logDpN = 0;
+char calResult[140] = "";        // outcome of the last run, for serial/web
+
+struct TcoFit {
+  bool ok = false;
+  const char* why = "";
+  float a = 0, b = 0;            // Pa/K, tragus and EVD
+  bool evd = false;              // b was fitted
+  float residCm = 0;             // 1-sigma scatter left after the fit
+  float se = 0;                  // 1-sigma uncertainty of a, Pa/K
+  const char* quality = "";      // "good", "fair" or "rough"
+};
+
 
 // ---- Moving-average ring buffer of pressure difference (tragus - evd), Pa ----
 static const int MAX_WINDOW = 128;
@@ -290,7 +359,9 @@ const char* issueText(uint16_t f, uint16_t faults) {
   if (f & MF_TRAGUS_FAULT)                       return "Tragus sensor not responding";
   if (!(f & MF_CALIBRATED))                      return "Needs tare (click button)";
   if (f & MF_WARMING_UP)                         return "Collecting readings";
-  if (f & MF_TEMP_DRIFT)                         return "Temperature drifted: level by hand, then tare";
+  if (f & MF_TEMP_DRIFT) return tcoCalibrated
+      ? "Sensor temperature outside calibrated range: recalibrate wider"
+      : "Temperature drifted: level by hand, then tare";
   if (f & MF_IMPLAUSIBLE)                        return "Error too large: check sensors";
   if (f & MF_NOISY)                              return "Readings unsteady (draft or movement)";
   return nullptr;
@@ -513,7 +584,19 @@ bool dpSteady() {
 }
 
 // Steady enough to tare without forcing (also shown as the STEADY flag).
-bool readyToTare() { return dpSteady() && tempsStable(); }
+// With a temperature calibration the dP trend is already corrected for
+// temperature, so a sensor that is still warming no longer blocks the tare.
+bool readyToTare() { return dpSteady() && (tcoCalibrated || tempsStable()); }
+
+// Temperature part of the pressure difference, in Pa, up to a constant. Used
+// to correct the dP trend; computeOutput() uses differences of it since tare.
+double tempTermPa() {
+  return TCO_TRAGUS_PA_PER_K * tragus.temperatureC - TCO_EVD_PA_PER_K * tEvd;
+}
+
+bool outsideRange(float t, float lo, float hi) {
+  return t < lo - CAL_RANGE_MARGIN_C || t > hi + CAL_RANGE_MARGIN_C;
+}
 
 void computeOutput(uint32_t now) {
   measFlags = 0;
@@ -549,15 +632,406 @@ void computeOutput(uint32_t now) {
   if (calibrated && fabsf(heightErrCm) > MAX_PLAUSIBLE_CM) {
     measFlags |= MF_IMPLAUSIBLE; valid = false;
   }
-  if (calibrated &&
-      (fabsf(tragus.temperatureC - tareTempTragus) > MAX_TEMP_DRIFT_FROM_TARE_C ||
-       fabsf(tEvd - tareTempEvd) > MAX_TEMP_DRIFT_FROM_TARE_C)) {
+  // Temperature limits. With a temperature calibration a sensor may warm
+  // freely inside the range the calibration covered; otherwise (or for an
+  // EVD coefficient that wasn't measured) it must stay near its tare temp.
+  bool driftT = tcoCalibrated
+      ? outsideRange(tragus.temperatureC, calTragusMinC, calTragusMaxC)
+      : fabsf(tragus.temperatureC - tareTempTragus) > MAX_TEMP_DRIFT_FROM_TARE_C;
+  bool driftE = (tcoCalibrated && tcoEvdFitted)
+      ? outsideRange(tEvd, calEvdMinC, calEvdMaxC)
+      : fabsf(tEvd - tareTempEvd) > MAX_TEMP_DRIFT_FROM_TARE_C;
+  if (calibrated && (driftT || driftE)) {
     measFlags |= MF_TEMP_DRIFT; valid = false;
   }
   if (valid) measFlags |= MF_VALID;
 }
 
 // Called for every new tragus packet: pair it with the latest EVD sample.
+// ------------------------- Temperature calibration ---------------------------
+// One-time bench measurement (per tragus sensor) of how far each sensor's
+// pressure reading moves per degree C. Both sensors stay still (auto OFF, pole
+// not moving) while the tragus sensor warms by a few degrees, so every change
+// in the pressure difference is temperature effect. A least-squares fit of
+//     dP = c + a * T_tragus - b * T_evd
+// gives a = TCO_TRAGUS_PA_PER_K and b = TCO_EVD_PA_PER_K, which are saved in
+// flash. b is fitted only if the EVD temperature changed enough, independently
+// of the tragus; otherwise it is 0 and the EVD keeps the tare-drift limit.
+void calAddSample(double dp) {
+  if (!calRun.running) return;
+  TcoCalRun& c = calRun;
+  float tT = tragus.temperatureC, tE = tEvd;
+  if (c.n == 0) {
+    c.t0T = c.minT = c.maxT = tT;
+    c.t0E = c.minE = c.maxE = tE;
+    c.dp0 = dp;
+  }
+  // Centred values keep the sums precise over thousands of samples.
+  double x1 = tT - c.t0T, x2 = tE - c.t0E, y = dp - c.dp0;
+  c.n++;
+  c.s1 += x1; c.s2 += x2; c.sy += y;
+  c.s11 += x1 * x1; c.s22 += x2 * x2; c.s12 += x1 * x2;
+  c.s1y += x1 * y;  c.s2y += x2 * y;  c.syy += y * y;
+  c.minT = fminf(c.minT, tT); c.maxT = fmaxf(c.maxT, tT);
+  c.minE = fminf(c.minE, tE); c.maxE = fmaxf(c.maxE, tE);
+}
+
+TcoFit calFit() {
+  TcoFit f;
+  const TcoCalRun& c = calRun;
+  if (c.n < 100) { f.why = "collecting readings"; return f; }
+  double n = c.n;
+  double C11 = c.s11 - c.s1 * c.s1 / n, C22 = c.s22 - c.s2 * c.s2 / n;
+  double C12 = c.s12 - c.s1 * c.s2 / n;
+  double C1y = c.s1y - c.s1 * c.sy / n, C2y = c.s2y - c.s2 * c.sy / n;
+  double Cyy = c.syy - c.sy * c.sy / n;
+  if (c.maxT - c.minT < CAL_MIN_TRAGUS_RANGE_C || C11 <= 0) {
+    f.why = "tragus temperature has not changed yet - warm the pouch a little";
+    return f;
+  }
+  double ka = 0, kb = 0;
+  // Fit the EVD term only if its temperature moved, and not in lockstep with
+  // the tragus (then the two effects can't be told apart).
+  if (c.maxE - c.minE >= CAL_MIN_EVD_RANGE_C && C22 > 0) {
+    double det = C11 * C22 - C12 * C12;
+    if (det > 0 && C12 * C12 < 0.9 * C11 * C22) {
+      ka = (C22 * C1y - C12 * C2y) / det;
+      kb = (C11 * C2y - C12 * C1y) / det;
+      f.evd = true;
+    }
+  }
+  if (!f.evd) ka = C1y / C11;
+  double sse = Cyy - ka * C1y - kb * C2y;
+  f.residCm = (float)(sqrt(fmax(sse, 0.0) / n) / paPerCm());
+  // Uncertainty of the tragus coefficient. Neighbouring samples share the
+  // sensors' filtering, so count one independent sample per CAL_DECORR_S.
+  double perIndep = fmax(1.0, CAL_DECORR_S * (tragusHzX10 / 10.0));
+  f.se = (float)sqrt(fmax(sse, 0.0) / fmax(n - 2, 1.0) / C11 * perIndep);
+  float rel = f.se / fmaxf(fabsf((float)ka), 0.3f);
+  f.quality = rel < 0.05f ? "good" : rel < 0.15f ? "fair" : "rough";
+  f.a = (float)ka;
+  f.b = (float)-kb;              // dP = c + a*T_tragus - b*T_evd
+  if (fabsf(f.a) > CAL_MAX_ABS_TCO || fabsf(f.b) > CAL_MAX_ABS_TCO) {
+    f.why = "result far too large - did a sensor move or get pressed?";
+    return f;
+  }
+  f.ok = true;
+  return f;
+}
+
+bool calReady(uint32_t now) {
+  return calRun.running && now - calRun.startMs >= CAL_MIN_MS && calFit().ok;
+}
+
+// Forget the dP/temperature trends (they depend on the correction in use).
+void resetTrendHistory() {
+  tempHistCount = tempHistHead = 0;
+  dpBinSum = 0;
+  dpBinN = 0;
+  tempSpanFull = dpSpanFull = false;
+}
+
+void saveTco() {
+  Preferences p;
+  p.begin("evd", false);
+  p.putBool("tcoOk", tcoCalibrated);
+  p.putBool("tcoEvd", tcoEvdFitted);
+  p.putFloat("tcoT", TCO_TRAGUS_PA_PER_K);
+  p.putFloat("tcoE", TCO_EVD_PA_PER_K);
+  p.putFloat("tTmin", calTragusMinC);
+  p.putFloat("tTmax", calTragusMaxC);
+  p.putFloat("tEmin", calEvdMinC);
+  p.putFloat("tEmax", calEvdMaxC);
+  p.end();
+}
+
+void loadTco() {
+  Preferences p;
+  p.begin("evd", false);
+  tcoCalibrated = p.getBool("tcoOk", false);
+  if (tcoCalibrated) {
+    tcoEvdFitted        = p.getBool("tcoEvd", false);
+    TCO_TRAGUS_PA_PER_K = p.getFloat("tcoT", 0);
+    TCO_EVD_PA_PER_K    = p.getFloat("tcoE", 0);
+    calTragusMinC       = p.getFloat("tTmin", 0);
+    calTragusMaxC       = p.getFloat("tTmax", 0);
+    calEvdMinC          = p.getFloat("tEmin", 0);
+    calEvdMaxC          = p.getFloat("tEmax", 0);
+  }
+  p.end();
+  if (tcoCalibrated)
+    Serial.printf("Temperature correction loaded: tragus %+.3f Pa/C, EVD %+.3f Pa/C "
+                  "(tragus %.1f-%.1f C)\n", TCO_TRAGUS_PA_PER_K, TCO_EVD_PA_PER_K,
+                  calTragusMinC, calTragusMaxC);
+  else
+    Serial.println("No temperature calibration saved - run 'cal start' (see 'h')");
+}
+
+// Each returns a message for the person (serial or web).
+const char* calStart(uint32_t now) {
+  if (calRun.running)    return "Calibration is already running";
+  if (autoEnabled)       return "Turn auto off first (double-click the button)";
+  if (state == AS_FAULT) return "Clear the fault first";
+  if (isMoving())        return "Wait for the pole to stop";
+  if (!linkOk(now) || !evdHealthy()) return "Both sensors must be connected and working";
+  calRun = TcoCalRun();
+  calRun.running = true;
+  calRun.startMs = calRun.lastPrintMs = now;
+  snprintf(calResult, sizeof(calResult), "Running - keep both sensors still");
+  Serial.println("** Temperature calibration started. Keep both sensors and the pole still");
+  Serial.println("   while the tragus sensor warms; 'cal save' whenever the estimate looks good.");
+  return "Calibration started - keep both sensors still while the tragus warms";
+}
+
+const char* calFinish(uint32_t now) {
+  static char msg[140];
+  if (!calRun.running) return "No calibration is running";
+  uint32_t el = now - calRun.startMs;
+  if (el < CAL_MIN_MS) {
+    snprintf(msg, sizeof(msg), "Keep going: needs at least %lu s of readings (%lu s so far)",
+             (unsigned long)(CAL_MIN_MS / 1000), (unsigned long)(el / 1000));
+    return msg;
+  }
+  TcoFit f = calFit();
+  if (!f.ok) { snprintf(msg, sizeof(msg), "Can't save yet: %s", f.why); return msg; }
+  calRun.running = false;
+  TCO_TRAGUS_PA_PER_K = f.a;
+  TCO_EVD_PA_PER_K    = f.evd ? f.b : 0.0f;
+  tcoEvdFitted        = f.evd;
+  calTragusMinC = calRun.minT;  calTragusMaxC = calRun.maxT;
+  calEvdMinC    = calRun.minE;  calEvdMaxC    = calRun.maxE;
+  tcoCalibrated = true;
+  saveTco();
+  resetTrendHistory();
+  if (f.evd)
+    snprintf(calResult, sizeof(calResult),
+             "Saved: tragus %+.2f +-%.2f Pa/C (%s), EVD %+.2f Pa/C, measured at tragus %.1f-%.1f C",
+             f.a, f.se, f.quality, f.b, calRun.minT, calRun.maxT);
+  else
+    snprintf(calResult, sizeof(calResult),
+             "Saved: tragus %+.2f +-%.2f Pa/C (%s), EVD not measured, measured at tragus %.1f-%.1f C",
+             f.a, f.se, f.quality, calRun.minT, calRun.maxT);
+  Serial.printf("** Temperature calibration %s\n", calResult);
+  return calResult;
+}
+
+const char* calCancel() {
+  if (!calRun.running) return "No calibration is running";
+  calRun.running = false;
+  snprintf(calResult, sizeof(calResult), "Cancelled - nothing saved");
+  Serial.println("** Temperature calibration cancelled");
+  return calResult;
+}
+
+// Use known coefficients without a calibration run (values an earlier run or
+// a data log gave). Each is "how far that sensor's reading moves per degree C
+// of its own temperature". Our logs (Dec 2026): tragus -1.71 Pa/C, EVD about
+// -1.78 Pa/C (same sensor type, so similar). The temperatures they apply over
+// aren't known, so they are trusted over a wide fixed range. Without an EVD
+// value the EVD keeps the 0.5 C tare-drift limit.
+static const float CAL_MANUAL_MIN_C = 15.0f, CAL_MANUAL_MAX_C = 40.0f;
+const char* calSetManual(float a, bool hasEvd, float b) {
+  static char msg[100];
+  if (calRun.running) return "Cancel the running calibration first";
+  if (!(fabsf(a) <= CAL_MAX_ABS_TCO) || (hasEvd && !(fabsf(b) <= CAL_MAX_ABS_TCO))) {
+    snprintf(msg, sizeof(msg), "Values must be between -%.1f and %.1f Pa/C",
+             CAL_MAX_ABS_TCO, CAL_MAX_ABS_TCO);
+    return msg;
+  }
+  TCO_TRAGUS_PA_PER_K = a;
+  TCO_EVD_PA_PER_K    = hasEvd ? b : 0.0f;
+  tcoEvdFitted        = hasEvd;
+  calTragusMinC = CAL_MANUAL_MIN_C;  calTragusMaxC = CAL_MANUAL_MAX_C;
+  calEvdMinC = hasEvd ? CAL_MANUAL_MIN_C : 0;
+  calEvdMaxC = hasEvd ? CAL_MANUAL_MAX_C : 0;
+  tcoCalibrated = true;
+  saveTco();
+  resetTrendHistory();
+  if (hasEvd)
+    snprintf(calResult, sizeof(calResult), "Saved entered values: tragus %+.2f Pa/C, EVD %+.2f Pa/C", a, b);
+  else
+    snprintf(calResult, sizeof(calResult), "Saved entered value: tragus %+.2f Pa/C (no EVD correction)", a);
+  Serial.printf("** Temperature correction %s\n", calResult);
+  return calResult;
+}
+
+const char* calClear() {
+  if (calRun.running) return "Cancel the running calibration first";
+  tcoCalibrated = tcoEvdFitted = false;
+  TCO_TRAGUS_PA_PER_K = TCO_EVD_PA_PER_K = 0;
+  saveTco();
+  resetTrendHistory();
+  snprintf(calResult, sizeof(calResult), "Cleared - no temperature correction");
+  Serial.println("** Temperature calibration cleared");
+  return calResult;
+}
+
+void calProgressText(char* buf, size_t n, uint32_t now) {
+  if (!calRun.running) { snprintf(buf, n, "%s", calResult); return; }
+  uint32_t el = (now - calRun.startMs) / 1000;
+  float rT = calRun.n > 0 ? calRun.maxT - calRun.minT : 0;
+  int len = snprintf(buf, n, "%lu:%02lu elapsed, tragus temp changed %.2f C",
+                     (unsigned long)(el / 60), (unsigned long)(el % 60), rT);
+  if (len <= 0 || (size_t)len >= n) return;
+  TcoFit f = calFit();
+  if (f.ok)
+    snprintf(buf + len, n - len, ". Estimate %+.2f +-%.2f Pa/C (%s)%s", f.a, f.se, f.quality,
+             el * 1000UL < CAL_MIN_MS ? " - Finish after 1 min" : " - Finish whenever you like");
+  else
+    snprintf(buf + len, n - len, ". %s", f.why);
+}
+
+void serviceCal(uint32_t now) {
+  if (!calRun.running) return;
+  const char* stop = nullptr;
+  if (autoEnabled)            stop = "auto was turned on";
+  else if (isMoving())        stop = "the pole moved";
+  else if (state == AS_FAULT) stop = "a fault occurred";
+  if (stop) {
+    calRun.running = false;
+    snprintf(calResult, sizeof(calResult), "Stopped because %s - nothing saved, start again", stop);
+    Serial.printf("** Temperature calibration %s\n", calResult);
+    return;
+  }
+  if (now - calRun.startMs >= CAL_MAX_MS) {
+    calFinish(now);
+    if (calRun.running) {        // still not usable after the longest run
+      TcoFit f = calFit();
+      calRun.running = false;
+      snprintf(calResult, sizeof(calResult), "Timed out without a usable result (%s)", f.why);
+      Serial.printf("** Temperature calibration %s\n", calResult);
+    }
+    return;
+  }
+  if (now - calRun.lastPrintMs >= 60000) {
+    calRun.lastPrintMs = now;
+    char buf[160];
+    calProgressText(buf, sizeof(buf), now);
+    Serial.printf("** Temp calibration: %s\n", buf);
+  }
+}
+
+// ------------------------------- Data log ------------------------------------
+void allocLog() {
+  for (int rows = LOG_ROWS; rows >= 100 && !logBuf; rows /= 2) {
+    logBuf = (LogRow*)malloc(sizeof(LogRow) * rows);
+    if (logBuf) logCap = rows;
+  }
+  Serial.printf("Data log: %d rows (%.0f min)\n", logCap, logCap * LOG_PERIOD_MS / 60000.0f);
+}
+
+void serviceLog(uint32_t now) {
+  if (!logBuf) return;
+  if (logCount > 0 && now - lastLogMs < LOG_PERIOD_MS) return;
+  lastLogMs = now;
+  LogRow& r = logBuf[logHead];
+  r.ms      = now;
+  r.tTragus = tragus.temperatureC;
+  r.tEvd    = tEvd;
+  r.pTragus = tragus.pressurePa;
+  r.pEvd    = pEvd;
+  r.dpAvg   = logDpN ? (float)(logDpSum / logDpN) : NAN;
+  r.errCm   = heightErrCm;
+  r.poleMm  = posMm();
+  r.flags   = measFlags;
+  r.state   = state;
+  r.bits    = (calibrated ? LOGB_TARED : 0) | (autoEnabled ? LOGB_AUTO : 0) |
+              (isMoving() ? LOGB_MOVING : 0) | (linkOk(now) ? LOGB_LINK : 0) |
+              (calRun.running ? LOGB_CAL : 0);
+  logDpSum = 0;
+  logDpN = 0;
+  logHead = (logHead + 1) % logCap;
+  if (logCount < logCap) logCount++;
+}
+
+void clearLog() {
+  logHead = logCount = 0;
+  logDpSum = 0;
+  logDpN = 0;
+  Serial.println("** Data log cleared");
+}
+
+// GET /log.csv : the whole log, oldest first, streamed in chunks.
+void handleLogCsv() {
+  // Sending takes ~1 s, during which the motor would pause mid-move.
+  if (isMoving()) {
+    web.send(409, "text/plain", "The pole is moving - download again once it stops.");
+    return;
+  }
+  uint32_t now = millis();
+  web.sendHeader("Content-Disposition", "attachment; filename=evd_log.csv");
+  web.sendHeader("Cache-Control", "no-store");
+  web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  web.send(200, "text/csv", "");
+  static char buf[1500];
+  int len = snprintf(buf, sizeof(buf),
+      "# EVD leveler data log, %d rows every %lu s, downloaded at %lu s after boot\n"
+      "# tared %s  tare offset %.3f Pa  tare temps tragus %.2f C evd %.2f C\n"
+      "# temp correction %s  tragus %.4f Pa/C  evd %.4f Pa/C  (tragus %.1f-%.1f C)  Pa per cm %.4f\n"
+      "time_s,t_tragus_c,t_evd_c,p_tragus_pa,p_evd_pa,dp_raw_pa,err_cm,pole_mm,"
+      "tared,auto,moving,link,calibrating,state,flags\n",
+      logCount, (unsigned long)(LOG_PERIOD_MS / 1000), (unsigned long)(now / 1000),
+      calibrated ? "yes" : "no", tareOffsetPa, tareTempTragus, tareTempEvd,
+      tcoCalibrated ? "ON" : "OFF", TCO_TRAGUS_PA_PER_K, TCO_EVD_PA_PER_K,
+      calTragusMinC, calTragusMaxC, paPerCm());
+  int start = logCap ? (logHead - logCount + logCap) % logCap : 0;
+  for (int i = 0; i < logCount; i++) {
+    const LogRow& r = logBuf[(start + i) % logCap];
+    char dp[16];
+    if (isnan(r.dpAvg)) dp[0] = '\0';
+    else snprintf(dp, sizeof(dp), "%.3f", r.dpAvg);
+    len += snprintf(buf + len, sizeof(buf) - len,
+        "%.1f,%.3f,%.3f,%.3f,%.3f,%s,%.3f,%.2f,%d,%d,%d,%d,%d,%s,%u\n",
+        r.ms / 1000.0f, r.tTragus, r.tEvd, r.pTragus, r.pEvd, dp, r.errCm, r.poleMm,
+        (r.bits & LOGB_TARED) ? 1 : 0, (r.bits & LOGB_AUTO) ? 1 : 0,
+        (r.bits & LOGB_MOVING) ? 1 : 0, (r.bits & LOGB_LINK) ? 1 : 0,
+        (r.bits & LOGB_CAL) ? 1 : 0, stateText(r.state), (unsigned)r.flags);
+    if (len > (int)sizeof(buf) - 200) {   // a row is < 150 chars
+      web.sendContent(buf, len);
+      len = 0;
+      stepper.run();
+    }
+  }
+  if (len > 0) web.sendContent(buf, len);
+  web.sendContent("");                     // end of chunked response
+}
+
+void handleLogClearPost() {
+  clearLog();
+  web.send(200, "text/plain", "Data log cleared - recording a fresh log");
+}
+
+void handleCal(String args) {
+  args.trim();
+  uint32_t now = millis();
+  const char* msg;
+  if (args == "start")                         msg = calStart(now);
+  else if (args == "save" || args == "finish") msg = calFinish(now);
+  else if (args == "cancel")                   msg = calCancel();
+  else if (args == "clear")                    msg = calClear();
+  else if (args.startsWith("set ")) {          // "cal set -1.71" or "cal set -1.71 -1.78"
+    String v = args.substring(4);
+    v.trim();
+    int sp = v.indexOf(' ');
+    msg = sp < 0 ? calSetManual(v.toFloat(), false, 0)
+                 : calSetManual(v.substring(0, sp).toFloat(), true, v.substring(sp + 1).toFloat());
+  }
+  else {
+    char buf[160];
+    calProgressText(buf, sizeof(buf), now);
+    Serial.printf("Temperature correction: %s  tragus %+.3f Pa/C  EVD %+.3f Pa/C%s\n",
+                  tcoCalibrated ? "ON" : "OFF", TCO_TRAGUS_PA_PER_K, TCO_EVD_PA_PER_K,
+                  tcoCalibrated && !tcoEvdFitted ? " (not measured)" : "");
+    if (tcoCalibrated)
+      Serial.printf("  trusted for tragus %.1f-%.1f C%s\n", calTragusMinC, calTragusMaxC,
+                    tcoEvdFitted ? "" : "; EVD keeps the tare-drift limit");
+    Serial.printf("  %s\n", buf[0] ? buf : "No calibration run yet");
+    Serial.println("  cal start | cal save | cal cancel | cal clear | cal set -1.71 -1.78");
+    return;
+  }
+  Serial.printf("** %s\n", msg);
+}
+
 void onTragusSample(uint32_t now, uint32_t prevTragusMs) {
   if (tragus.sampleHzX10 != tragusHzX10) {
     tragusHzX10 = tragus.sampleHzX10;
@@ -568,11 +1042,14 @@ void onTragusSample(uint32_t now, uint32_t prevTragusMs) {
 
   bool evdFresh = evdHealthy() && now - lastEvdReadMs <= 2 * evdPeriodMs + 50;
   if (!(tragus.flags & TF_SENSOR_OK) || !evdFresh) return;
+  double dp = (double)tragus.pressurePa - (double)pEvd;
+  logDpSum += dp;                // data log: every good pair, moving or not
+  logDpN++;
   if (isMoving() || (int32_t)(now - holdSamplesUntilMs) < 0) return;
 
-  double dp = (double)tragus.pressurePa - (double)pEvd;
   pushSample(dp);
-  updateStabilityHistory(now, dp);
+  updateStabilityHistory(now, dp - tempTermPa());   // trend of the corrected zero
+  calAddSample(dp);
   computeOutput(now);
 
   if (rawLogging) {
@@ -592,7 +1069,7 @@ const char* tareBlocker(bool force) {
   if (force) return nullptr;
   if (!dpSpanFull || !tempSpanFull) return "collecting readings to check they are steady";
   if (!dpSteady())   return "zero still drifting";
-  if (!tempsStable()) return "a sensor is still warming up or cooling down";
+  if (!tcoCalibrated && !tempsStable()) return "a sensor is still warming up or cooling down";
   double meanDp, sdDp;
   windowStats(meanDp, sdDp);
   if (sdDp / paPerCm() > MAX_NOISE_CM) return "readings too noisy (draft? bumped?)";
@@ -722,6 +1199,7 @@ bool requestMoveTo(float tgtMm, bool automatic) {
 const char* manualMove(float mm) {
   if (autoEnabled)     return "Turn auto off first (double-click the button)";
   if (state == AS_FAULT) return "Clear the fault first";
+  if (calRun.running)    return "Temperature calibration is running (cancel it first)";
   if (!(fabsf(mm) >= 0.1f && fabsf(mm) <= 50.0f)) return "Amount must be 0.1 to 50 mm";
   float tgt = posMm() + mm;
   if (tgt > SOFT_LIMIT_UP_MM || tgt < -SOFT_LIMIT_DOWN_MM) return "Beyond allowed travel";
@@ -964,6 +1442,7 @@ void printHelp() {
   Serial.println("Debug:    p details | v verbose status | r raw data | T force tare "
                  "| z zero position | h help");
   Serial.println("Tuning:   set (list settings) | set <name> <value>, e.g. set cooldown 10");
+  Serial.println("Temp cal: cal (status) | cal start | cal save | cal cancel | cal clear | cal set -1.71 -1.78");
 }
 
 void printMeasFlags(uint16_t f) {
@@ -1047,6 +1526,9 @@ void printDetail() {
                 readyToTare() ? "yes" : "no");
   Serial.printf("Pa per cm %.4f  window %d/%d  EVD ODR %.0f Hz  tragus %.1f Hz\n",
                 paPerCm(), bufCount, windowLen, evdOdrHz, tragusHzX10 / 10.0f);
+  Serial.printf("Temp correction %s  tragus %+.3f Pa/C  EVD %+.3f Pa/C  (tragus %.1f-%.1f C)%s\n",
+                tcoCalibrated ? "ON" : "OFF", TCO_TRAGUS_PA_PER_K, TCO_EVD_PA_PER_K,
+                calTragusMinC, calTragusMaxC, calRun.running ? "  CALIBRATING" : "");
   Serial.printf("Calibrated %s  offset %.2f Pa  tare temps %.2f / %.2f C\n",
                 calibrated ? "yes" : "no", tareOffsetPa, tareTempTragus, tareTempEvd);
   Serial.printf("steps/mm %.1f  speed %.1f mm/s  soft limits +%.0f/-%.0f mm\n",
@@ -1129,6 +1611,7 @@ void handleCommand(String cmd) {
   cmd.trim();
   if (cmd.length() == 0) return;
   if (cmd.startsWith("set")) { handleSet(cmd.substring(3)); return; }
+  if (cmd.startsWith("cal")) { handleCal(cmd.substring(3)); return; }   // before 'c'!
   char c = cmd.charAt(0);
   float arg = cmd.length() > 1 ? cmd.substring(1).toFloat() : 0;
   switch (c) {
@@ -1248,7 +1731,10 @@ void updateLed(uint32_t now) {
 // It shows the system state and has the same manual controls as the serial
 // monitor: Clear fault (POST /clear, like 'c'), move up/down by an amount
 // (POST /move?mm=5, like "u 5"/"d 5", auto must be OFF) and Stop (POST /stop,
-// like 's'). Anyone on the pole's WiFi can use them: keep the password private.
+// like 's'), Auto on/off (POST /auto?on=1|0, like 'a' or a double-click),
+// plus the temperature calibration (POST /cal?do=start|finish|
+// cancel|clear, like "cal start" etc.). Anyone on the pole's WiFi can use
+// them: keep the password private.
 
 static const char STATUS_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1268,8 +1754,8 @@ h2{margin:0 0 10px;font-size:15px;color:#5a6478;text-transform:uppercase;letter-
 @media(max-width:560px){main{grid-template-columns:1fr}}
 #fault{display:none;border-left:6px solid #d64545}
 button{font:inherit;font-weight:600;color:#fff;background:#d64545;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;margin-top:10px}
-button:disabled{background:#8a93a5;cursor:default}
-button.mv{background:#2b6cb0;margin-right:8px}button.st{background:#1d2433}
+button.mv{background:#2b6cb0;margin-right:8px}button.st{background:#1d2433;margin-right:8px}
+button:disabled,button.mv:disabled,button.st:disabled{background:#c5cbd6;color:#f2f4f7;cursor:not-allowed}
 input{font:inherit;width:80px;padding:8px;border:1px solid #c5cbd6;border-radius:8px}
 </style></head><body>
 <header>EVD Leveler <span id="link">connecting...</span></header>
@@ -1294,20 +1780,46 @@ input{font:inherit;width:80px;padding:8px;border:1px solid #c5cbd6;border-radius
 <div class="card"><h2>Automatic correction</h2>
  <div class="row">Auto mode <span class="b" id="auto">--</span></div>
  <div class="row">State <span id="st">--</span></div>
- <div class="row sub">Pole position <span id="pole">--</span></div></div>
+ <div class="row sub">Pole position <span id="pole">--</span></div>
+ <button class="mv" id="autob" onclick="toggleAuto()">Turn auto ON</button>
+ <div class="sub" id="ares"></div></div>
 <div class="card wide"><h2>Move pole by hand</h2>
  <div class="row">Amount <span><input id="amt" type="number" value="5" min="0.1" max="50" step="0.5"> mm</span></div>
  <button class="mv" id="up" onclick="move(1)">&#9650; Up</button><button class="mv" id="dn" onclick="move(-1)">&#9660; Down</button><button class="st" onclick="post('/stop')">&#9632; Stop</button>
  <div class="sub" id="mres">Auto must be OFF (double-click the pole button). Max 50 mm per move.</div></div>
+<div class="card wide"><h2>Data log</h2>
+ <div class="row">Recorded <span id="logm">--</span></div>
+ <div class="sub">One row every 3 s: both temperatures and pressures, the error, pole position and status. Keeps the last 2 hours.</div>
+ <a href="/log.csv" download="evd_log.csv"><button class="mv">Download data (CSV)</button></a><button class="st" onclick="clearLog()">Clear log</button>
+ <div class="sub" id="lres"></div></div>
+<div class="card wide"><h2>Temperature calibration</h2>
+ <div class="row">Temperature correction <span class="b" id="calb">--</span></div>
+ <div class="sub" id="cali">--</div>
+ <div class="sub" id="calk" style="margin-top:6px"></div>
+ <div style="margin-top:10px"><b id="calhead">Recalibrate</b></div>
+ <div class="row" id="calp" style="justify-content:flex-start">--</div>
+ <button class="mv" id="cals" onclick="cal('start')">Start</button><button class="mv" id="calf" onclick="cal('finish')">Finish &amp; save</button><button class="st" id="calc" onclick="cal('cancel')">Cancel</button>
+ <div style="margin-top:12px"><b>Or enter a known value</b></div>
+ <div class="row" style="justify-content:flex-start;gap:8px">Tragus <input id="calv" type="number" step="0.01" value="-1.71"> Pa/C
+  &nbsp; EVD <input id="calve" type="number" step="0.01" value="-1.78"> Pa/C
+  <button class="mv" id="calu" onclick="calSet()">Use these values</button></div>
+ <div class="sub">From our logs (Dec 2026): tragus -1.71 Pa/C, EVD about -1.78 Pa/C. Leave EVD empty to correct the tragus only. Only use values measured for the sensors that are fitted.</div>
+ <div style="margin-top:12px"><button class="st" id="calx" onclick="cal('clear')">Clear saved correction</button></div>
+ <div class="sub" id="cres2"></div>
+ <details class="sub" style="margin-top:8px"><summary>How to calibrate (once per tragus sensor, a few minutes)</summary><ol>
+ <li>Auto OFF. Start with the tragus node at room temperature, in its pouch, lying still next to the EVD sensor. Any fixed height is fine.</li>
+ <li>Press Start. Then warm the pouch <b>without moving or pressing on it</b>, e.g. rest a warm (not hot) water bottle beside it, or just let the tragus node warm itself in its pouch.</li>
+ <li>Do not touch either sensor or move the pole. Moving the pole stops the run.</li>
+ <li>Watch the estimate. Press Finish &amp; save whenever you like (after 1 min); "good" means the estimate has settled. More warming gives a better estimate. The correction is trusted up to 3 C beyond the temperatures you covered.</li></ol></details></div>
 </main>
 <script>
 function $(i){return document.getElementById(i)}
 function badge(i,txt,c){var e=$(i);e.textContent=txt;e.className='b '+c}
 function ago(s){return s<90?s+' s ago':Math.round(s/60)+' min ago'}
-var lastOk=0;
+var lastOk=0,d0=null;
 async function tick(){
  try{
-  var r=await fetch('/status',{cache:'no-store'});var d=await r.json();lastOk=Date.now();
+  var r=await fetch('/status',{cache:'no-store'});var d=await r.json();lastOk=Date.now();d0=d;
   $('link').textContent='live';
   $('msg').textContent=d.msg;$('err').textContent=d.err;
   var t=d.tragus;
@@ -1319,16 +1831,31 @@ async function tick(){
   badge('es',e.ok?'OK':'Not responding',e.ok?'g':'r');
   $('ev').textContent=e.ok?e.p.toFixed(1)+' Pa / '+e.t.toFixed(1)+' C':'--';
   var a=d.tare;
-  if(a.done&&!a.drift){badge('tare','Yes','g');$('tared').textContent='Tared '+ago(a.agoS);}
+  if(a.pending){
+   badge('tare',a.done?'New tare waiting':'Waiting','y');
+   $('tared').textContent=(a.done?'The tare from '+ago(a.agoS)+' is still in use. ':'')+
+    'New tare waiting '+a.waitS+' s: '+(a.blocker||'taring now')+'. Click the pole button again to tare now.';}
+  else if(a.done&&!a.drift){badge('tare','Yes','g');$('tared').textContent='Tared '+ago(a.agoS);}
   else if(a.done&&a.drift){badge('tare','Re-tare','r');$('tared').textContent='Temperature changed since the tare '+ago(a.agoS)+': level by hand, then tare';}
-  else if(a.pending){badge('tare','Waiting','y');$('tared').textContent='Waiting '+a.waitS+' s: '+(a.blocker||'taring now');}
   else{badge('tare','No','r');$('tared').textContent='Level by hand, then click the button once';}
   badge('auto',d.auto?'ON':'OFF',d.auto?'g':'k');
+  $('autob').textContent=d.auto?'Turn auto OFF':'Turn auto ON';$('autob').disabled=d.fault;
   $('st').textContent=d.state;
   $('pole').textContent=(d.pole>=0?'+':'')+d.pole.toFixed(1)+' mm';
   $('fault').style.display=d.fault?'block':'none';
   $('freason').textContent=d.faultReason||'';
-  $('up').disabled=$('dn').disabled=d.auto||d.fault;
+  $('up').disabled=$('dn').disabled=d.auto||d.fault||d.cal.run;
+  $('logm').textContent=d.logMin.toFixed(1)+' min ('+d.logRows+' rows)';
+  var c=d.cal;calQ=c.q||'';
+  badge('calb',c.run?'Calibrating':(c.ok?'ON':'Not calibrated'),c.run?'y':(c.ok?'g':'k'));
+  $('cali').textContent=c.ok?('Tragus '+c.tT.toFixed(3)+' Pa/C, EVD '+(c.evd?c.tE.toFixed(3)+' Pa/C':'not measured')+'. Trusted for tragus '+c.lo.toFixed(1)+' to '+c.hi.toFixed(1)+' C (now '+(t.link?t.t.toFixed(1):'--')+' C)'):'No temperature correction yet: the tragus must stay within 0.5 C of its tare temperature.';
+  $('calp').textContent=c.msg||'';
+  $('calk').textContent=c.ok?'Saved on the pole and kept after power-off. Nothing to do to keep it: only recalibrate if the tragus sensor, board or pouch changes.':'';
+  $('calhead').textContent=c.ok?'Recalibrate (replaces the saved value)':'Calibrate';
+  $('cals').textContent=c.ok?'Start recalibration':'Start';
+  $('cals').disabled=c.run||d.auto||d.fault;$('calf').disabled=!c.run;
+  $('calu').disabled=c.run;
+  $('calc').disabled=!c.run;$('calx').disabled=c.run||!c.ok;
  }catch(x){}
  if(Date.now()-lastOk>3000){$('link').textContent='NO CONNECTION to pole';}
 }
@@ -1341,12 +1868,37 @@ async function clearFault(){
  }catch(x){$('cres').textContent='No answer from the pole - try again';}
  b.disabled=false;tick();
 }
-async function post(url){
+async function post(url,out){
+ out=out||'mres';
  try{
   var r=await fetch(url,{method:'POST',cache:'no-store'});
-  $('mres').textContent=await r.text();
- }catch(x){$('mres').textContent='No answer from the pole - try again';}
+  $(out).textContent=await r.text();
+ }catch(x){$(out).textContent='No answer from the pole - try again';}
  tick();
+}
+function toggleAuto(){
+ var on=!(d0&&d0.auto);
+ if(on&&!confirm('Turn auto ON? The pole will move by itself to keep the EVD level with the tragus.'))return;
+ post('/auto?on='+(on?1:0),'ares');
+}
+function clearLog(){
+ if(!confirm('Clear the data log and start recording a fresh one?'))return;
+ post('/logclear','lres');
+}
+var calQ='';
+function calSet(){
+ var v=parseFloat($('calv').value),e=$('calve').value.trim(),ev=parseFloat(e);
+ if(isNaN(v)){$('cres2').textContent='Enter a tragus value, e.g. -1.71';return;}
+ if(e!==''&&isNaN(ev)){$('cres2').textContent='EVD value must be a number, or empty';return;}
+ if(!confirm('Use tragus '+v.toFixed(2)+' Pa/C'+(e===''?' (no EVD correction)':', EVD '+ev.toFixed(2)+' Pa/C')+'? This replaces any saved values.'))return;
+ post('/cal?do=set&a='+v+(e===''?'':'&b='+ev),'cres2');
+}
+function cal(act){
+ if(act=='start'&&d0&&d0.cal.ok&&!confirm('A correction is already saved and in use. Recalibrating will replace it when you press Finish & save. Continue?'))return;
+ if(act=='start'&&!confirm('Start temperature calibration? Keep both sensors still and do not move the pole until you press Finish & save.'))return;
+ if(act=='clear'&&!confirm('Delete the saved temperature correction?'))return;
+ if(act=='finish'&&calQ=='rough'&&!confirm('The estimate is still rough. Save it anyway? (Waiting longer or warming more improves it.)'))return;
+ post('/cal?do='+act,'cres2');
 }
 function move(dir){
  var mm=parseFloat($('amt').value);
@@ -1358,7 +1910,8 @@ setInterval(tick,1000);tick();
 
 void handleStatusJson() {
   uint32_t now = millis();
-  char msgBuf[80], err[32], json[900];
+  char msgBuf[80], err[32], json[1600], calMsg[160];
+  calProgressText(calMsg, sizeof(calMsg), now);
   const char* msg = statusMessage(now, msgBuf, sizeof(msgBuf));
   errorText(err, sizeof(err), heightErrCm, measFlags, TARGET_CM);
   bool tLink = linkOk(now);
@@ -1370,7 +1923,9 @@ void handleStatusJson() {
     "\"tragus\":{\"link\":%s,\"seen\":%s,\"ok\":%s,\"p\":%.2f,\"t\":%.2f},"
     "\"evd\":{\"found\":%s,\"ok\":%s,\"p\":%.2f,\"t\":%.2f},"
     "\"tare\":{\"done\":%s,\"pending\":%s,\"drift\":%s,\"agoS\":%lu,\"waitS\":%lu,"
-    "\"blocker\":\"%s\"},\"fault\":%s,\"faultReason\":\"%s\"}",
+    "\"blocker\":\"%s\"},\"fault\":%s,\"faultReason\":\"%s\","
+    "\"cal\":{\"ok\":%s,\"evd\":%s,\"tT\":%.4f,\"tE\":%.4f,\"lo\":%.2f,\"hi\":%.2f,"
+    "\"run\":%s,\"ready\":%s,\"q\":\"%s\",\"msg\":\"%s\"},\"logRows\":%d,\"logMin\":%.2f}",
     autoEnabled ? "true" : "false", stateText(state), msg, err, posMm(),
     tLink ? "true" : "false", haveTragus ? "true" : "false", tOk ? "true" : "false",
     tragus.pressurePa, tragus.temperatureC,
@@ -1380,7 +1935,12 @@ void handleStatusJson() {
     (unsigned long)(calibrated ? (now - tareDoneMs) / 1000 : 0),
     (unsigned long)(tarePending ? (now - tarePendingSinceMs) / 1000 : 0),
     blocker ? blocker : "",
-    state == AS_FAULT ? "true" : "false", state == AS_FAULT ? faultReason : "");
+    state == AS_FAULT ? "true" : "false", state == AS_FAULT ? faultReason : "",
+    tcoCalibrated ? "true" : "false", tcoEvdFitted ? "true" : "false",
+    TCO_TRAGUS_PA_PER_K, TCO_EVD_PA_PER_K, calTragusMinC, calTragusMaxC,
+    calRun.running ? "true" : "false", calReady(now) ? "true" : "false",
+    calRun.running ? calFit().quality : "", calMsg,
+    logCount, logCount * (LOG_PERIOD_MS / 60000.0f));
   web.sendHeader("Cache-Control", "no-store");
   web.send(200, "application/json", json);
 }
@@ -1400,6 +1960,32 @@ void handleMovePost() {
   web.send(200, "text/plain", msg);
 }
 
+void handleCalPost() {
+  String act = web.arg("do");
+  uint32_t now = millis();
+  const char* msg = act == "start"  ? calStart(now)
+                  : act == "finish" ? calFinish(now)
+                  : act == "cancel" ? calCancel()
+                  : act == "clear"  ? calClear()
+                  : act == "set"    ? (web.hasArg("a")
+                                       ? calSetManual(web.arg("a").toFloat(), web.hasArg("b"),
+                                                      web.arg("b").toFloat())
+                                       : "Missing value")
+                  : "Unknown action";
+  web.send(200, "text/plain", msg);
+}
+
+void handleAutoPost() {
+  bool on = web.arg("on") == "1";
+  if (on && state == AS_FAULT) { web.send(200, "text/plain", "Clear the fault first"); return; }
+  bool wasCal = calRun.running;
+  setAuto(on);
+  ledAck(on ? 2 : 3, millis());
+  web.send(200, "text/plain", on ? (wasCal ? "Auto ON (this stopped the temperature calibration)"
+                                           : "Auto ON")
+                                 : "Auto OFF");
+}
+
 void handleStopPost() {
   stopPole();
   web.send(200, "text/plain", "Stopped");
@@ -1412,6 +1998,10 @@ void startWebServer() {
   web.on("/clear", HTTP_POST, handleClearPost);
   web.on("/move",  HTTP_POST, handleMovePost);
   web.on("/stop",  HTTP_POST, handleStopPost);
+  web.on("/auto",  HTTP_POST, handleAutoPost);
+  web.on("/cal",   HTTP_POST, handleCalPost);
+  web.on("/log.csv", handleLogCsv);                       // read-only download
+  web.on("/logclear", HTTP_POST, handleLogClearPost);
   web.onNotFound([]() { web.send(404, "text/plain", "Not found"); });
   web.begin();
 }
@@ -1459,6 +2049,8 @@ void setup() {
   if (ESTOP_PIN >= 0 && estop()) enterFault(AF_ESTOP, "E-STOP active at boot");
   printHelp();
   Serial.println("Level the EVD to the tragus by hand.");
+  loadTco();
+  allocLog();
   startPendingTare(millis(), false);
 }
 
@@ -1492,6 +2084,8 @@ void loop() {
   safetyChecks(now);
   controlStep(now);
   serviceTare(now);
+  serviceCal(now);
+  serviceLog(now);
   stepper.run();
 
   web.handleClient();       // laptop status page (returns at once if no request)
