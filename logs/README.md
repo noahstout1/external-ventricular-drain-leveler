@@ -20,3 +20,10 @@ change in `dp_raw_pa` is drift, not a real height change. 0.1176 Pa = 1 cm.
 
 Side-by-side test (both sensors together, not logged here): little drift,
 since both sensors' temperature effects cancel when they warm together.
+| `2026-12-03_3a_tragus-and-evd-correction-4min.csv` | Correction tragus -1.71 + EVD -1.78 Pa/C. Tragus already warm and steady (30.4 C). Tared at 96 s. 4 min. | Same run as 3b (an earlier download of it). |
+| `2026-12-03_3b_tragus-and-evd-correction-9min.csv` | As 3a, 9 min. | **The EVD value -1.78 is wrong.** Tragus moved only 0.04 C, EVD 0.15 C, yet the raw reading moved opposite to what -1.78 predicts in both halves (EVD warming: -0.39 cm vs +1.76 predicted; cooling: +0.73 vs -1.03). Worst error after tare: no correction +0.82 cm, -1.71/-1.78 -1.75 cm, -1.71 only +1.35 cm. With temperatures this steady, what remains is the slow non-temperature wander (about +-1 cm over minutes, changing direction). |
+
+**Current values:** tragus -1.71 Pa/C, no EVD correction (`cal set -1.71`). The
+EVD estimate from 2b came from a run where EVD temperature, tragus temperature
+and time all changed together, so the slow wander was wrongly blamed on the EVD
+temperature. An EVD value must be measured by warming the EVD sensor alone.
