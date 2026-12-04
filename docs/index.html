@@ -227,7 +227,7 @@
         <p class="tag">Temperature calibration</p>
         <h3>The hidden error source</h3>
         <p>Our logs showed the tragus sensor's reading shifting about <strong>1.7 Pa per °C</strong>, which is roughly <strong>15 cm of false height per degree</strong>, as the headband warmed on the patient.</p>
-        <p>A built-in calibration routine fits each sensor's thermal coefficient from real data, saves it to flash, and subtracts it continuously. Readings outside the calibrated temperature range are flagged instead of trusted.</p>
+        <p>A built-in calibration routine fits the sensor's thermal coefficient from logged data, saves it to flash, and subtracts it continuously. With the correction on, the tragus sensor warmed and the leftover drift fell from about 30 cm to under 3 cm. Readings outside the calibrated temperature range are flagged instead of trusted.</p>
       </article>
     </div>
 
