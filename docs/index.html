@@ -249,17 +249,11 @@
   <div class="wrap">
     <p class="kicker">03 · Demo</p>
     <h2>See it correct itself</h2>
+    <p class="section-lede">The system detects the patient's head being raised, then lowered back down, and realigns the drain automatically both ways.</p>
     <div class="video card">
-      <!-- To add the video: replace this div with
-           <video controls playsinline poster="assets/poster.jpg" src="assets/demo.mp4"></video>
-           or a YouTube embed:
-           <iframe src="https://www.youtube-nocookie.com/embed/VIDEO_ID" title="EVD Leveler demo" allowfullscreen></iframe> -->
-      <div class="video-ph">
-        <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="none" stroke="currentColor" stroke-width="2"/><path d="M26 21l18 11-18 11z" fill="currentColor"/></svg>
-        <p>Demo video coming soon</p>
-        <span>Raising the patient's head, then lowering it back down, with automatic realignment both ways.</span>
-      </div>
+      <iframe src="https://warpwire.duke.edu/w/0YYJAA/" title="EVD Leveler demo video" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
     </div>
+    <p class="video-note">Video not loading? <a href="https://warpwire.duke.edu/w/0YYJAA/" target="_blank" rel="noopener">Watch it on Warpwire</a>.</p>
   </div>
 </section>
 
@@ -300,7 +294,7 @@
   <div class="wrap">
     <p class="kicker">05 · Hardware</p>
     <h2>Custom clamps, no pole modifications</h2>
-    <p class="section-lede">Four 3D-printed parts clamp the motor, lead-screw nut, motor driver and protoboard onto an existing IV pole. The lead screw sits exactly 41 mm from the pole's centre at both clamps, so it stays parallel across the pole's 29 mm and 19 mm sections. Drag to rotate.</p>
+    <p class="section-lede">Four 3D-printed parts clamp the motor, lead-screw nut, motor driver and protoboard onto an existing IV pole, and a printed enclosure with a vented lid houses the electronics. The lead screw sits exactly 41 mm from the pole's centre at both clamps, so it stays parallel across the pole's 29 mm and 19 mm sections. Drag to rotate.</p>
 
     <div class="cad card">
       <div class="cad-tabs" role="tablist" aria-label="3D models">
@@ -308,6 +302,8 @@
         <button role="tab" aria-selected="false" data-stl="assets/models/motor_clamp_B.stl" data-name="Motor clamp · part B" data-file="hardware/motor_clamp/clamp_pole_29mm_dia_part_B.stl">Motor clamp B</button>
         <button role="tab" aria-selected="false" data-stl="assets/models/nut_clamp_A.stl" data-name="Nut clamp · part A" data-file="hardware/nut_clamp/Nut_Clamp_A_Threaded.stl">Nut clamp A</button>
         <button role="tab" aria-selected="false" data-stl="assets/models/nut_clamp_B.stl" data-name="Nut clamp · part B, driver tray" data-file="hardware/nut_clamp/Nut_Clamp_B_DriverTray_BoardUnder.stl">Nut clamp B + tray</button>
+        <button role="tab" aria-selected="false" data-stl="assets/models/enclosure_body.stl" data-name="Enclosure · body" data-file="hardware/enclosure/enclosure_body_final.stl">Enclosure</button>
+        <button role="tab" aria-selected="false" data-stl="assets/models/enclosure_lid.stl" data-name="Enclosure · lid" data-file="hardware/enclosure/enclosure_lid_final.stl">Enclosure lid</button>
       </div>
       <div class="cad-stage">
         <canvas id="cad" aria-label="Interactive 3D view of the selected part"></canvas>
@@ -317,6 +313,7 @@
       <ul class="cad-specs">
         <li><b>Motor clamp</b>Split collar on the 29 mm section; NEMA 17 sits between two ribs, M5 bolts and captive hex nuts.</li>
         <li><b>Nut clamp</b>19 mm section; holds the lead-screw nut, the TB6600 tray on top and the protoboard upside-down underneath. M5 self-tapping screws.</li>
+        <li><b>Enclosure</b>218 × 106 × 92 mm body with a screw-down lid; vent slots in the lid.</li>
         <li><b>Print</b>PETG or ABS, 4 walls, 40%+ infill. Teardrop holes print without supports.</li>
       </ul>
     </div>

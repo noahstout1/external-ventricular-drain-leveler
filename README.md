@@ -4,7 +4,7 @@
 
 **A wireless, self-correcting leveling system for external ventricular drains**
 
-[**Project website**](https://noahstout1.github.io/external-ventricular-drain-leveler/) · [Poster (PDF)](docs/assets/evd-leveler-poster.pdf) · [Schematics](hardware/schematics) · [CAD](hardware)
+[**Project website**](https://noahstout1.github.io/external-ventricular-drain-leveler/) · [Demo video](https://warpwire.duke.edu/w/0YYJAA/) · [Poster (PDF)](docs/assets/evd-leveler-poster.pdf) · [Schematics](hardware/schematics) · [CAD](hardware)
 
 ![Platform: ESP32](https://img.shields.io/badge/platform-ESP32-14213d) ![Arduino core 3.x](https://img.shields.io/badge/arduino--esp32-3.x-0f9d6b) ![Sensors: BMP581](https://img.shields.io/badge/sensors-BMP581-3b4a68) ![Status: research prototype](https://img.shields.io/badge/status-research%20prototype-f59e0b)
 
@@ -34,7 +34,7 @@ On the bench, 19 of 20 corrections from 4–12 cm off finished inside the client
 | [`evd_pole_node/`](evd_pole_node) | Pole ESP32: EVD sensor, misalignment math, tare, temperature calibration, control loop, stepper, laptop page |
 | [`evd_tragus_node/`](evd_tragus_node) | Tragus ESP32: streams the headband sensor's pressure and temperature over UDP |
 | [`evd_light_node/`](evd_light_node) | Light ESP32: shows the colour the pole picks on a NeoPixel strip |
-| [`hardware/`](hardware) | Printable clamps (STL + generator scripts), original STEP files, [circuit schematics](hardware/schematics) |
+| [`hardware/`](hardware) | Printable clamps (STL + generator scripts), [enclosure](hardware/enclosure), original STEP files, [circuit schematics](hardware/schematics) |
 | [`logs/`](logs) | Temperature-drift test logs from the pole's data log |
 | [`docs/`](docs) | Project website (GitHub Pages) |
 
