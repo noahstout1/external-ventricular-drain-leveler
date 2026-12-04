@@ -41,7 +41,7 @@ async function start() {
     controls.enablePan = false;
     canvas.addEventListener("pointerdown", () => { controls.autoRotate = false; });
 
-    const material = new THREE.MeshStandardMaterial({ color: 0x5b7fa6, roughness: 0.55, metalness: 0.08 });
+    const material = new THREE.MeshStandardMaterial({ color: 0x8a9aa8, roughness: 0.55, metalness: 0.08 });
     const loader = new STLLoader();
     const cache = new Map();
     let mesh = null;

@@ -54,8 +54,8 @@
     }
 
     // light colour, same priority as lightColorNow() in the firmware
-    if (state === "move" || state === "settle") setLamp("yellow", "Correcting");
-    else if (ae > TRIGGER) setLamp("red", "Misaligned");
+    if (state === "move" || state === "settle") setLamp("yellow", "Moving the drain");
+    else if (ae > TRIGGER) setLamp("red", "Out of level");
     else setLamp("green", "Level");
 
     render(e);
@@ -78,16 +78,36 @@
     $("dim-line").setAttribute("y1", yD); $("dim-line").setAttribute("y2", yT);
     $("dim-txt").setAttribute("y", ((yD + yT) / 2 + 5).toFixed(1));
     $("dim-txt").textContent = Math.abs(e).toFixed(1) + " cm";
-    $("dim").style.opacity = Math.abs(e) < 0.3 ? 0.25 : 1;
+    $("dim").style.opacity = Math.abs(e) < 0.3 ? 0 : 1;
     $("tube").setAttribute("d", "M120 " + (164 - head * K).toFixed(1) + " C 200 " + (90 - head * K).toFixed(1) +
-      ", 300 " + (300 - drain * K).toFixed(1) + ", 379 " + (218 - drain * K).toFixed(1));
+      ", 300 " + (300 - drain * K).toFixed(1) + ", 366 " + (218 - drain * K).toFixed(1));
     $("r-dp").textContent = fmt(PA_PER_CM * e, 2) + " Pa";
     $("r-err").textContent = fmt(e, 1) + " cm";
-    var names = { watch: "Watching", confirm: "Confirming…", move: "Moving pole (try " + it + ")", settle: "Re-measuring" };
+    var names = { watch: "Watching", confirm: "Waiting 5 s to confirm", move: "Moving, try " + it + " of 4", settle: "Measuring again" };
     var txt = names[state];
-    if (state === "watch" && Math.abs(e) <= TRIGGER) txt = Math.abs(e) <= TARGET ? "Level" : "Within tolerance";
+    if (state === "watch" && Math.abs(e) <= TRIGGER) txt = Math.abs(e) <= TARGET ? "Holding level" : "Within tolerance";
     $("r-state").textContent = txt;
   }
+
+  // Centimetre scale on the pole, zero at the starting level (like the drain's pressure scale)
+  (function drawScale() {
+    var g = $("scale"), ns = "http://www.w3.org/2000/svg";
+    for (var cm = -12; cm <= 28; cm++) {
+      var y = 198 - cm * K, major = cm % 5 === 0;
+      var l = document.createElementNS(ns, "line");
+      l.setAttribute("x1", 410); l.setAttribute("x2", major ? 420 : 415);
+      l.setAttribute("y1", y); l.setAttribute("y2", y);
+      l.setAttribute("stroke-width", major ? 1.2 : 0.7);
+      g.appendChild(l);
+      if (major) {
+        var tx = document.createElementNS(ns, "text");
+        tx.setAttribute("x", 446); tx.setAttribute("y", y + 3);
+        tx.setAttribute("stroke", "none");
+        tx.textContent = cm > 0 ? "+" + cm : String(cm);
+        g.appendChild(tx);
+      }
+    }
+  })();
 
   slider.addEventListener("input", function () { head = parseFloat(slider.value); });
   $("simReset").addEventListener("click", function () {
