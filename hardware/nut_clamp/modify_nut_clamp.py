@@ -22,7 +22,7 @@ import numpy as np
 from manifold3d import Manifold, Mesh
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+ROOT = os.path.abspath(os.path.join(HERE, "..", "original_clamps"))
 SRC_A = os.path.join(ROOT, "Clamp_A_ElectroCookie_6Hole_ScrewMount.stl")
 SRC_B = os.path.join(ROOT, "Clamp_B_with_MotorDriver_Tray.stl")
 

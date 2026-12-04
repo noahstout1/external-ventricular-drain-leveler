@@ -1,6 +1,6 @@
 # Nut clamp (on the 19 mm section of the IV pole)
 
-Revised from the team's `Clamp_A_ElectroCookie_6Hole_ScrewMount` / `Clamp_B_with_MotorDriver_Tray` (repo root) by `modify_nut_clamp.py`:
+Revised from the team's `Clamp_A_ElectroCookie_6Hole_ScrewMount` / `Clamp_B_with_MotorDriver_Tray` (`../original_clamps`) by `modify_nut_clamp.py`:
 
 | | Original | Revised |
 |---|---|---|

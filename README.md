@@ -1,14 +1,54 @@
-# External Ventricular Drain Leveler
+<div align="center">
 
-Two ESP32s keep the EVD zero point level with the patient's tragus. A third ESP32 drives a status light.
+# EVD Leveler
+
+**A wireless, self-correcting leveling system for external ventricular drains**
+
+[**Project website**](https://noahstout1.github.io/external-ventricular-drain-leveler/) · [Poster (PDF)](docs/assets/evd-leveler-poster.pdf) · [Schematics](hardware/schematics) · [CAD](hardware)
+
+![Platform: ESP32](https://img.shields.io/badge/platform-ESP32-14213d) ![Arduino core 3.x](https://img.shields.io/badge/arduino--esp32-3.x-0f9d6b) ![Sensors: BMP581](https://img.shields.io/badge/sensors-BMP581-3b4a68) ![Status: research prototype](https://img.shields.io/badge/status-research%20prototype-f59e0b)
+
+Akshay Karthik · Noah Stout · Justin Dai · Shayan Chatiwala · Hassan Chouhdry
+Duke University, Pratt School of Engineering
+
+</div>
+
+---
+
+An external ventricular drain (EVD) only reads and drains correctly when its zero point is level with the patient's tragus. Patients move, and today nurses re-level the drain by hand. This project does it automatically:
+
+- **Two barometric sensors** (BMP581), one in a headband at the tragus and one at the EVD zero point, measure the height between them from the difference in air pressure: about **0.118 Pa per cm**.
+- **A closed control loop** on the pole ESP32 confirms a misalignment for 5 s, then drives a NEMA 17 lead screw that raises or lowers the drain, re-measuring until it is within 0.5 cm.
+- **A status light** shows green (level), red (misaligned), yellow (correcting) or flashing red (needs a person), and a **laptop page** shows the live state over WiFi.
+
+On the bench, 19 of 20 corrections from 4–12 cm off finished inside the client's 3 cm tolerance (mean final error 1.29 cm), and sensing error was 0.97 cm MAE over 20 trials.
+
+<p align="center"><img src="docs/assets/results/realignment.jpg" alt="Before/after misalignment for 20 correction trials" width="720"></p>
+
+> **Not a medical device.** This is a student research prototype and has not been evaluated for clinical use.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| [`evd_pole_node/`](evd_pole_node) | Pole ESP32: EVD sensor, misalignment math, tare, temperature calibration, control loop, stepper, laptop page |
+| [`evd_tragus_node/`](evd_tragus_node) | Tragus ESP32: streams the headband sensor's pressure and temperature over UDP |
+| [`evd_light_node/`](evd_light_node) | Light ESP32: shows the colour the pole picks on a NeoPixel strip |
+| [`hardware/`](hardware) | Printable clamps (STL + generator scripts), original STEP files, [circuit schematics](hardware/schematics) |
+| [`logs/`](logs) | Temperature-drift test logs from the pole's data log |
+| [`docs/`](docs) | Project website (GitHub Pages) |
+
+## How it works
 
 | Node | Folder | Hardware | Job |
 |---|---|---|---|
-| **Tragus** | `evd_tragus_node/` | ESP32 + BMP581 taped at the tragus | Streams raw pressure/temperature over WiFi |
+| **Tragus** | `evd_tragus_node/` | ESP32 + BMP581 in a headband pouch at the tragus | Streams raw pressure/temperature over WiFi |
 | **Pole** | `evd_pole_node/` | ESP32 + BMP581 at the EVD zero point + TB6600 + NEMA 17 TR8x2 lead screw | Hosts the WiFi network, computes the misalignment, moves the IV pole, picks the light colour |
-| **Light** | `evd_light_node/` | ESP32 + 74AHCT125 + WS2812 (NeoPixel) strip, own 5 V supply | Joins the pole's WiFi and shows the colour the pole picks |
+| **Light** | `evd_light_node/` | ESP32 + WS2812 (NeoPixel) strip, own 5 V supply | Joins the pole's WiFi and shows the colour the pole picks |
 
-Height error = (P_tragus − P_evd) / ~0.118 Pa per cm. Positive means the EVD zero is above the tragus, so the pole moves down.
+Height error = (P_tragus − P_evd − tare offset − temperature correction) / (ρ·g), with air density ρ computed live from the measured pressure and temperature (≈ 0.118 Pa per cm). Positive means the EVD zero is above the tragus, so the pole moves down.
+
+# Build and run
 
 ## Libraries (Arduino Library Manager)
 - SparkFun BMP581 Arduino Library (works with the Adafruit BMP581)
@@ -56,7 +96,7 @@ Watch the system from a laptop or phone, no cable needed:
 | Tare | Yes (and how long ago), Waiting (and what it is waiting for), Re-tare (temperature drifted), or No |
 | Automatic correction | Auto ON/OFF, state, pole position |
 
-The page is view-only: it can't move the pole or change settings. Up to 2 laptops/phones can join alongside the tragus and light nodes. If the header says **NO CONNECTION to pole**, the laptop has left the network (Windows sometimes switches back to a network with internet).
+The page can also clear faults, jog the pole, run the temperature calibration and download a CSV data log. Up to 2 laptops/phones can join alongside the tragus and light nodes. If the header says **NO CONNECTION to pole**, the laptop has left the network (Windows sometimes switches back to a network with internet).
 
 ## Status light
 The pole node picks the colour and broadcasts it 4 times a second; the light node only displays it.

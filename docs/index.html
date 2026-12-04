@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVD Leveler</title>
+<meta name="description" content="A wireless, self-correcting external ventricular drain leveling system. Two barometric sensors measure the height between the patient's tragus and the EVD zero point, and a motorized IV-pole carriage keeps them level.">
+<meta property="og:title" content="EVD Leveler: a wireless, self-correcting EVD leveling system">
+<meta property="og:description" content="Barometric height sensing and closed-loop motorized realignment for external ventricular drains.">
+<meta property="og:image" content="assets/poster.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314213d'/%3E%3Cpath d='M6 17h20' stroke='%2334d399' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='10' cy='11' r='3' fill='%23f4f1ea'/%3E%3Crect x='19' y='8' width='5' height='7' rx='1.5' fill='%23f4f1ea'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="nav" id="top">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top" aria-label="EVD Leveler home">
+      <span class="brand-mark" aria-hidden="true"><i></i></span>
+      EVD Leveler
+    </a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#problem">Problem</a>
+      <a href="#how">How it works</a>
+      <a href="#results">Results</a>
+      <a href="#hardware">Hardware</a>
+      <a href="#code">Code</a>
+      <a href="#team">Team</a>
+    </nav>
+    <a class="btn btn-small btn-dark" href="https://github.com/noahstout1/external-ventricular-drain-leveler">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub
+    </a>
+  </div>
+</header>
+
+<main>
+
+<!-- ============================ HERO ============================ -->
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="eyebrow">Duke University · Pratt School of Engineering</p>
+      <h1>Keeping the drain level, <em>so nurses don't have to.</em></h1>
+      <p class="lede">A wireless, self-correcting leveling system for external ventricular drains. Two barometric sensors measure the height between the patient's ear and the drain's zero point, and a motorized carriage on the IV pole brings them back into line.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#demo">Watch the demo</a>
+        <a class="btn btn-ghost" href="#how">How it works</a>
+        <a class="btn btn-ghost" href="assets/evd-leveler-poster.pdf" download>Poster (PDF)</a>
+      </div>
+    </div>
+
+    <!-- Interactive simulator: the signature element -->
+    <figure class="sim card" aria-labelledby="sim-cap">
+      <div class="sim-head">
+        <span class="sim-title" id="sim-cap">Try it: move the patient's head</span>
+        <span class="lamp" id="lamp" data-c="green"><i></i><b id="lamp-txt">Level</b></span>
+      </div>
+      <svg class="sim-svg" viewBox="0 0 520 330" role="img" aria-label="Diagram of a patient's head and an EVD on an IV pole. The drain moves to stay level with the tragus.">
+        <defs>
+          <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--grid)" stroke-width="1"/></pattern>
+        </defs>
+        <rect width="520" height="330" fill="url(#grid)"/>
+        <!-- bed -->
+        <g id="bed">
+          <rect x="22" y="236" width="230" height="14" rx="4" fill="var(--ink-2)"/>
+          <rect x="40" y="250" width="8" height="58" fill="var(--ink-3)"/>
+          <rect x="222" y="250" width="8" height="58" fill="var(--ink-3)"/>
+        </g>
+        <!-- patient head (moves) -->
+        <g id="head">
+          <path d="M60 236 C60 200 82 182 112 182 L176 182 C186 182 192 190 192 200 L192 236 Z" fill="var(--sheet)" stroke="var(--line)" />
+          <circle cx="120" cy="196" r="34" fill="var(--skin)" stroke="var(--line)"/>
+          <ellipse cx="128" cy="198" rx="6" ry="9" fill="var(--skin-2)" stroke="var(--line)"/>
+          <!-- headband -->
+          <path d="M88 178 Q120 160 152 178" fill="none" stroke="var(--ink)" stroke-width="7" stroke-linecap="round"/>
+          <rect x="114" y="160" width="20" height="13" rx="3" fill="var(--ink)"/>
+          <circle cx="128" cy="198" r="4" fill="var(--accent)" id="tragus-dot"/>
+        </g>
+        <!-- IV pole -->
+        <rect x="402" y="20" width="10" height="290" rx="3" fill="var(--pole)"/>
+        <rect x="386" y="302" width="42" height="8" rx="3" fill="var(--ink-3)"/>
+        <!-- lead screw -->
+        <rect x="428" y="40" width="4" height="240" fill="var(--ink-3)" opacity=".55"/>
+        <rect x="416" y="270" width="28" height="24" rx="3" fill="var(--ink-2)"/>
+        <text x="430" y="286" text-anchor="middle" class="svg-tiny" fill="var(--paper)">M</text>
+        <!-- drain carriage (moves) -->
+        <g id="drain">
+          <rect x="360" y="150" width="88" height="56" rx="6" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.5"/>
+          <rect x="372" y="160" width="14" height="38" rx="3" fill="var(--fluid)"/>
+          <rect x="392" y="160" width="4" height="38" fill="var(--ink-3)"/>
+          <circle cx="368" cy="178" r="4" fill="var(--accent)"/>
+          <text x="418" y="182" class="svg-tiny" fill="var(--ink-2)">EVD 0</text>
+        </g>
+        <!-- tube -->
+        <path id="tube" d="" fill="none" stroke="var(--fluid)" stroke-width="2.5" stroke-linecap="round" opacity=".8"/>
+        <!-- level lines -->
+        <line id="l-tragus" x1="128" x2="368" y1="198" y2="198" stroke="var(--accent)" stroke-dasharray="4 5" stroke-width="1.5"/>
+        <line id="l-drain"  x1="128" x2="368" y1="178" y2="178" stroke="var(--ink-2)" stroke-dasharray="2 6" stroke-width="1.2" opacity=".5"/>
+        <!-- dimension -->
+        <g id="dim">
+          <line id="dim-line" x1="300" x2="300" y1="178" y2="198" stroke="var(--ink)" stroke-width="1.5"/>
+          <text id="dim-txt" x="308" y="192" class="svg-num" fill="var(--ink)">0.0 cm</text>
+        </g>
+      </svg>
+      <div class="sim-controls">
+        <label for="headSlider">Patient's head</label>
+        <input type="range" id="headSlider" min="-10" max="10" step="0.5" value="0" aria-describedby="sim-readout">
+        <button class="btn btn-small btn-ghost" id="simReset" type="button">Reset</button>
+      </div>
+      <dl class="readout" id="sim-readout" aria-live="polite">
+        <div><dt>Pressure diff.</dt><dd id="r-dp">0.00 Pa</dd></div>
+        <div><dt>Height error</dt><dd id="r-err">0.0 cm</dd></div>
+        <div><dt>Controller</dt><dd id="r-state">Watching</dd></div>
+      </dl>
+      <figcaption class="sim-note">Simplified simulation of the real control loop, sped up about 3×. The real system waits 5 s before moving.</figcaption>
+    </figure>
+  </div>
+
+  <div class="wrap">
+    <ul class="stats" aria-label="Key numbers">
+      <li><b>0.118</b><span>Pa of air pressure per cm of height</span></li>
+      <li><b>19/20</b><span>bench corrections finished within the 3 cm tolerance</span></li>
+      <li><b>1.29 cm</b><span>mean error after correction (from up to 12 cm)</span></li>
+      <li><b>0.97 cm</b><span>mean absolute sensing error over 20 trials</span></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================ PROBLEM ============================ -->
+<section class="section" id="problem">
+  <div class="wrap split">
+    <div>
+      <p class="kicker">01 · The problem</p>
+      <h2>A drain that only works when it's level</h2>
+    </div>
+    <div class="prose">
+      <p>An external ventricular drain (EVD) removes excess cerebrospinal fluid and monitors intracranial pressure. Its pressure reference, the zero point on the drain, has to stay level with the patient's <strong>tragus</strong>, the small flap in front of the ear.</p>
+      <p>Every time the patient sits up, slides down, or the bed is adjusted, that alignment is lost. A drain sitting too low over-drains; too high, it under-drains, and the pressure reading no longer reflects what's happening inside the head. Today, nurses catch this by checking and re-leveling the drain by hand, over and over.</p>
+      <p>Our client set a tolerance of <strong>±3 cm</strong>. We set out to hold the drain inside it automatically, without touching the transducer or modifying the IV pole.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ HOW IT WORKS ============================ -->
+<section class="section section-tint" id="how">
+  <div class="wrap">
+    <p class="kicker">02 · How it works</p>
+    <h2>Three wireless nodes, one closed loop</h2>
+    <p class="section-lede">Each node runs on its own ESP32. The pole node hosts a private WiFi network; the others join it, so nothing needs hospital WiFi or cables between the bed and the pole.</p>
+
+    <div class="nodes">
+      <article class="node card">
+        <div class="node-ico" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><circle cx="24" cy="26" r="14" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M10 20 Q24 6 38 20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="29" cy="27" r="3" fill="var(--accent)"/></svg>
+        </div>
+        <h3>Tragus node</h3>
+        <p class="node-sub">ESP32 + BMP581 in a headband</p>
+        <p>A barometric pressure sensor sits in a headband pouch, level with the patient's tragus. It streams every pressure and temperature sample to the pole over UDP, about five times a second.</p>
+      </article>
+      <article class="node card node-hero">
+        <div class="node-ico" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><rect x="21" y="4" width="5" height="40" rx="2" fill="currentColor"/><rect x="10" y="18" width="20" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="14" cy="24.5" r="2.5" fill="var(--accent)"/><path d="M34 12v24M30 16l4-4 4 4M30 32l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h3>Pole node</h3>
+        <p class="node-sub">ESP32 + BMP581 + TB6600 + NEMA 17</p>
+        <p>The brain of the system. A second sensor sits at the EVD zero point. The pole node pairs both data streams, computes the misalignment, and drives a stepper motor on a TR8×2 lead screw that raises and lowers the drain. It also serves a live status page to any laptop on its network.</p>
+      </article>
+      <article class="node card">
+        <div class="node-ico" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><rect x="6" y="19" width="36" height="10" rx="5" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="14" cy="24" r="2.6" fill="#22c55e"/><circle cx="24" cy="24" r="2.6" fill="#f59e0b"/><circle cx="34" cy="24" r="2.6" fill="#ef4444"/></svg>
+        </div>
+        <h3>Light node</h3>
+        <p class="node-sub">ESP32 + NeoPixel strip</p>
+        <p>A status light nurses can read across the room. The pole picks the colour and broadcasts it; the light just displays it.</p>
+        <ul class="legend">
+          <li><i style="--c:#22c55e"></i>Green: level</li>
+          <li><i style="--c:#ef4444"></i>Red: misaligned</li>
+          <li><i style="--c:#f59e0b"></i>Yellow: correcting</li>
+          <li><i class="blink" style="--c:#ef4444"></i>Flashing red: needs a person</li>
+        </ul>
+      </article>
+    </div>
+
+    <!-- Measurement -->
+    <div class="explain">
+      <div class="explain-text">
+        <h3>Turning air pressure into height</h3>
+        <p>Air gets slightly thinner as you go up: about <strong>0.118 pascals per centimetre</strong>. That's a tiny signal, roughly one millionth of atmospheric pressure, but the BMP581 resolves it.</p>
+        <ol class="steps">
+          <li>Each tragus sample is paired with the pole sensor's latest reading, and the difference is taken.</li>
+          <li>That difference is averaged over a 3 s window to filter out noise.</li>
+          <li>The offset recorded at tare and a temperature correction are subtracted.</li>
+          <li>The result is divided by the weight of the air, ρg, with ρ computed live from the measured pressure and temperature.</li>
+        </ol>
+        <p>The answer is the height of the drain above the tragus in centimetres. Its sign says which way the pole has to move.</p>
+      </div>
+      <div class="equation card" aria-label="Height equation">
+        <div class="eq">
+          <span class="eq-lhs">Δh</span>
+          <span class="eq-eq">=</span>
+          <span class="frac"><span>P<sub>tragus</sub> − P<sub>EVD</sub> − offset − T<sub>corr</sub></span><span>ρ · g</span></span>
+        </div>
+        <div class="eq eq-small">
+          <span>ρ = </span><span class="frac"><span>P</span><span>R · T</span></span>
+          <span class="eq-note">ideal-gas density, updated every sample</span>
+        </div>
+        <ul class="eq-legend">
+          <li><b>Δh &gt; 0</b> drain is above the tragus → move down</li>
+          <li><b>Δh &lt; 0</b> drain is below the tragus → move up</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Tare and calibration -->
+    <div class="duo">
+      <article class="card pad">
+        <p class="tag">Tare</p>
+        <h3>Zeroing two sensors that never agree</h3>
+        <p>No two barometric sensors read exactly the same; the offset between them is worth tens of centimetres. So the drain is levelled by hand once and a button press records that offset as zero.</p>
+        <p>The system only accepts the tare once the readings have settled: over the last 60 s, the pressure difference must be drifting less than 0.3 cm/min and both temperatures less than 0.3 °C/min. If they aren't, the tare waits and happens by itself.</p>
+      </article>
+      <article class="card pad">
+        <p class="tag">Temperature calibration</p>
+        <h3>The hidden error source</h3>
+        <p>Our logs showed the tragus sensor's reading shifting about <strong>1.7 Pa per °C</strong>, which is roughly <strong>15 cm of false height per degree</strong>, as the headband warmed on the patient.</p>
+        <p>A built-in calibration routine fits each sensor's thermal coefficient from real data, saves it to flash, and subtracts it continuously. Readings outside the calibrated temperature range are flagged instead of trusted.</p>
+      </article>
+    </div>
+
+    <!-- Control loop -->
+    <h3 class="sub-h">The realignment loop</h3>
+    <ol class="loop">
+      <li><span class="loop-n">1</span><b>Detect</b><p>The error passes 1.5 cm, half the tolerance. The light turns red immediately.</p></li>
+      <li><span class="loop-n">2</span><b>Confirm</b><p>It must stay there for 5 s, so a cough or a head turn doesn't move the drain.</p></li>
+      <li><span class="loop-n">3</span><b>Move</b><p>The pole moves 90% of the error, which avoids overshoot, at 800 motor steps per millimetre.</p></li>
+      <li><span class="loop-n">4</span><b>Re-measure</b><p>It waits 2 s for the pole to settle, refills the averaging window, and checks again.</p></li>
+      <li><span class="loop-n">5</span><b>Refine</b><p>It repeats up to 4 times until the drain is within 0.5 cm, then waits 30 s before the next cycle.</p></li>
+    </ol>
+    <p class="safety"><strong>Fail-safe by design.</strong> Motion stops immediately on a lost link, a sensor fault, an implausible reading, a travel limit, or an e-stop, and a fault needs a person to clear it.</p>
+  </div>
+</section>
+
+<!-- ============================ DEMO ============================ -->
+<section class="section" id="demo">
+  <div class="wrap">
+    <p class="kicker">03 · Demo</p>
+    <h2>See it correct itself</h2>
+    <div class="video card">
+      <!-- To add the video: replace this div with
+           <video controls playsinline poster="assets/poster.jpg" src="assets/demo.mp4"></video>
+           or a YouTube embed:
+           <iframe src="https://www.youtube-nocookie.com/embed/VIDEO_ID" title="EVD Leveler demo" allowfullscreen></iframe> -->
+      <div class="video-ph">
+        <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="none" stroke="currentColor" stroke-width="2"/><path d="M26 21l18 11-18 11z" fill="currentColor"/></svg>
+        <p>Demo video coming soon</p>
+        <span>Raising the patient's head, then lowering it back down, with automatic realignment both ways.</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ RESULTS ============================ -->
+<section class="section section-tint" id="results">
+  <div class="wrap">
+    <p class="kicker">04 · Results</p>
+    <h2>Bench testing</h2>
+    <div class="charts">
+      <figure class="card chart">
+        <img src="assets/results/sensing.jpg" alt="Scatter plot of BMP581-derived displacement against reference displacement for 20 trials, closely following the y equals x line. MAE 0.97 cm, RMSE 1.12 cm." loading="lazy" width="1000" height="1000">
+        <figcaption><b>Sensing accuracy.</b> 20 trials against a measured reference: MAE 0.97 cm, RMSE 1.12 cm.</figcaption>
+      </figure>
+      <figure class="card chart">
+        <img src="assets/results/realignment.jpg" alt="Bar chart of 20 correction trials. Before correction, misalignment ranged from about 4 to 12 cm; after correction most were under 2.5 cm, one slightly above 3 cm." loading="lazy" width="2042" height="1000">
+        <figcaption><b>Realignment.</b> 20 trials starting 4–12 cm off. Mean final error 1.29 cm; 19 of 20 ended within 3 cm.</figcaption>
+      </figure>
+    </div>
+
+    <div class="table-wrap card">
+      <table>
+        <caption>Design criteria</caption>
+        <thead><tr><th scope="col">Objective</th><th scope="col">Target</th><th scope="col">Test</th><th scope="col">Measured</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Detects misalignment</th><td>≥95% accuracy for offsets &gt;3 cm</td><td>20 trials vs. measured displacement</td><td>MAE 0.97 cm · 93.3% detection sensitivity</td></tr>
+          <tr><th scope="row">Alerts nurses</th><td>Alert within 30 s; ≥95% of visibility ratings ≥4/5</td><td>30 latency trials, 5 evaluators at 5 m</td><td>Visibility 4.4/5 · 100% rated ≥4</td></tr>
+          <tr><th scope="row">Realigns the EVD</th><td>Final alignment within ±3 cm</td><td>20 trials, varying displacement</td><td>19/20 within 3 cm · mean 1.29 cm</td></tr>
+          <tr><th scope="row">Operates reliably</th><td>≥72 h without shutdown</td><td>Continuous run with 4 functional checks</td><td>24 h continuous, no shutdown</td></tr>
+          <tr><th scope="row">Safe and durable</th><td>No transducer contact; ≤20 cm</td><td>50 motor cycles, inspected every 10</td><td>Passed</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ HARDWARE ============================ -->
+<section class="section" id="hardware">
+  <div class="wrap">
+    <p class="kicker">05 · Hardware</p>
+    <h2>Custom clamps, no pole modifications</h2>
+    <p class="section-lede">Four 3D-printed parts clamp the motor, lead-screw nut, motor driver and protoboard onto an existing IV pole. The lead screw sits exactly 41 mm from the pole's centre at both clamps, so it stays parallel across the pole's 29 mm and 19 mm sections. Drag to rotate.</p>
+
+    <div class="cad card">
+      <div class="cad-tabs" role="tablist" aria-label="3D models">
+        <button role="tab" aria-selected="true" data-stl="assets/models/motor_clamp_A.stl" data-name="Motor clamp · part A" data-file="hardware/motor_clamp/clamp_pole_29mm_dia_part_A.stl">Motor clamp A</button>
+        <button role="tab" aria-selected="false" data-stl="assets/models/motor_clamp_B.stl" data-name="Motor clamp · part B" data-file="hardware/motor_clamp/clamp_pole_29mm_dia_part_B.stl">Motor clamp B</button>
+        <button role="tab" aria-selected="false" data-stl="assets/models/nut_clamp_A.stl" data-name="Nut clamp · part A" data-file="hardware/nut_clamp/Nut_Clamp_A_Threaded.stl">Nut clamp A</button>
+        <button role="tab" aria-selected="false" data-stl="assets/models/nut_clamp_B.stl" data-name="Nut clamp · part B, driver tray" data-file="hardware/nut_clamp/Nut_Clamp_B_DriverTray_BoardUnder.stl">Nut clamp B + tray</button>
+      </div>
+      <div class="cad-stage">
+        <canvas id="cad" aria-label="Interactive 3D view of the selected part"></canvas>
+        <div class="cad-hud"><span id="cad-name">Motor clamp · part A</span><a id="cad-dl" href="https://github.com/noahstout1/external-ventricular-drain-leveler/blob/main/hardware/motor_clamp/clamp_pole_29mm_dia_part_A.stl">Download STL</a></div>
+        <p class="cad-fallback" id="cad-fallback" hidden>3D preview unavailable in this browser. The STL files are on GitHub.</p>
+      </div>
+      <ul class="cad-specs">
+        <li><b>Motor clamp</b>Split collar on the 29 mm section; NEMA 17 sits between two ribs, M5 bolts and captive hex nuts.</li>
+        <li><b>Nut clamp</b>19 mm section; holds the lead-screw nut, the TB6600 tray on top and the protoboard upside-down underneath. M5 self-tapping screws.</li>
+        <li><b>Print</b>PETG or ABS, 4 walls, 40%+ infill. Teardrop holes print without supports.</li>
+      </ul>
+    </div>
+
+    <h3 class="sub-h">Circuit schematics</h3>
+    <div class="gallery">
+      <button class="shot card" data-full="assets/schematics/pole_node_schematic.jpg"><img src="assets/schematics/pole_node_schematic.jpg" alt="Pole node schematic: BMP581 on I2C GPIO21/22, TB6600 PUL/DIR/ENA on GPIO25/26/27, tare button on GPIO4, 24 V motor supply, NEMA 17 coils." loading="lazy"><span>Pole node</span></button>
+      <button class="shot card" data-full="assets/schematics/tragus_node_schematic.jpg"><img src="assets/schematics/tragus_node_schematic.jpg" alt="Tragus node schematic: BMP581 VIN to 3V3, GND, SCL to GPIO22, SDA to GPIO21 on an ESP32 DevKit." loading="lazy"><span>Tragus node</span></button>
+      <button class="shot card" data-full="assets/schematics/light_node_schematic.jpg"><img src="assets/schematics/light_node_schematic.jpg" alt="Light node schematic: 12 V adapter, L7805 regulator, reverse-protection MOSFET, 1000 µF capacitor, NeoPixel strip with 330 ohm data resistor from the ESP32." loading="lazy"><span>Light node</span></button>
+      <button class="shot card" data-full="assets/schematics/tragus_and_pole_wiring.jpg"><img src="assets/schematics/tragus_and_pole_wiring.jpg" alt="Breadboard-style wiring diagram of the pole node with TB6600 driver, NEMA 17 motor, 24 V supply, and the tragus node." loading="lazy"><span>Pole + tragus wiring</span></button>
+      <button class="shot card" data-full="assets/schematics/light_node_wiring.jpg"><img src="assets/schematics/light_node_wiring.jpg" alt="Wiring diagram of the light node: 12 V jack, regulator, capacitors, MOSFET, NeoPixel strip and ESP32." loading="lazy"><span>Light node wiring</span></button>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ POSTER ============================ -->
+<section class="section section-tint" id="poster">
+  <div class="wrap split poster-split">
+    <div>
+      <p class="kicker">06 · Poster</p>
+      <h2>The full story on one page</h2>
+      <p class="prose-p">Motivation, design, wiring diagram, control flowchart, test results and references.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="assets/evd-leveler-poster.pdf" download>Download PDF</a>
+        <a class="btn btn-ghost" href="assets/evd-leveler-poster.pdf" target="_blank" rel="noopener">Open in a new tab</a>
+      </div>
+    </div>
+    <button class="poster-img card" data-full="assets/poster.jpg" aria-label="Enlarge poster">
+      <img src="assets/poster.jpg" alt="Project poster: A Wireless, Self-Correcting EVD Leveling System." loading="lazy" width="2400" height="2400">
+    </button>
+  </div>
+</section>
+
+<!-- ============================ CODE ============================ -->
+<section class="section" id="code">
+  <div class="wrap">
+    <p class="kicker">07 · Code</p>
+    <h2>Open-source firmware</h2>
+    <p class="section-lede">Arduino sketches for the ESP32 (core 3.x). Each node is its own sketch folder and shares one protocol header.</p>
+    <div class="repo-grid">
+      <a class="repo card" href="https://github.com/noahstout1/external-ventricular-drain-leveler/tree/main/evd_pole_node">
+        <span class="repo-path">evd_pole_node/</span>
+        <b>Pole node</b>
+        <p>Measurement, tare, temperature calibration, control loop, stepper driver, laptop status page, data logging.</p>
+      </a>
+      <a class="repo card" href="https://github.com/noahstout1/external-ventricular-drain-leveler/tree/main/evd_tragus_node">
+        <span class="repo-path">evd_tragus_node/</span>
+        <b>Tragus node</b>
+        <p>Reads the BMP581 at its output rate and streams every sample over UDP; low-heat mode for the headband pouch.</p>
+      </a>
+      <a class="repo card" href="https://github.com/noahstout1/external-ventricular-drain-leveler/tree/main/evd_light_node">
+        <span class="repo-path">evd_light_node/</span>
+        <b>Light node</b>
+        <p>Listens for the pole's status broadcast and drives the NeoPixel strip; flashes red if the pole goes silent.</p>
+      </a>
+      <a class="repo card" href="https://github.com/noahstout1/external-ventricular-drain-leveler/tree/main/hardware">
+        <span class="repo-path">hardware/</span>
+        <b>CAD and schematics</b>
+        <p>Printable STLs, the Python scripts that generate them, original STEP files and circuit schematics.</p>
+      </a>
+    </div>
+
+    <div class="code card">
+      <div class="code-bar"><span>evd_pole_node.ino</span><span class="code-lang">C++</span></div>
+<pre><code><span class="c">// Air density from the EVD sensor (ideal gas): ~0.118 Pa per cm</span>
+<span class="k">double</span> <span class="f">paPerCm</span>() {
+  <span class="k">double</span> rho = pEvd / (R_DRY_AIR * (tEvd + <span class="n">273.15</span>));
+  <span class="k">return</span> rho * G0 / <span class="n">100.0</span>;
+}
+
+<span class="c">// error &gt; 0: EVD is high, so move the pole down</span>
+<span class="k">void</span> <span class="f">startCorrection</span>(<span class="k">float</span> errCm) {
+  <span class="k">float</span> moveMm = -GAIN * errCm * <span class="n">10.0f</span>;   <span class="c">// GAIN = 0.9</span>
+  ...
+}</code></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ TEAM ============================ -->
+<section class="section section-tint" id="team">
+  <div class="wrap">
+    <p class="kicker">08 · Team</p>
+    <h2>Brain Levelers</h2>
+    <ul class="team">
+      <li><span class="av" aria-hidden="true">AK</span>Akshay Karthik</li>
+      <li><span class="av" aria-hidden="true">NS</span>Noah Stout</li>
+      <li><span class="av" aria-hidden="true">JD</span>Justin Dai</li>
+      <li><span class="av" aria-hidden="true">SC</span>Shayan Chatiwala</li>
+      <li><span class="av" aria-hidden="true">HC</span>Hassan Chouhdry</li>
+    </ul>
+    <p class="team-note">Duke University, Pratt School of Engineering</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <p><strong>EVD Leveler</strong> is a student research prototype. It is not a medical device and has not been evaluated for clinical use.</p>
+    <p><a href="https://github.com/noahstout1/external-ventricular-drain-leveler">Source on GitHub</a> · <a href="#top">Back to top</a></p>
+  </div>
+</footer>
+
+<dialog class="lightbox" id="lightbox" aria-label="Enlarged image">
+  <button class="lb-close" type="button" aria-label="Close">×</button>
+  <img alt="">
+</dialog>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script src="main.js"></script>
+<script type="module" src="cad.js"></script>
+</body>
+</html>
