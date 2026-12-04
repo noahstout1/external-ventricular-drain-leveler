@@ -30,7 +30,7 @@ async function start() {
     const key = new THREE.DirectionalLight(0xffffff, 1.9);
     key.position.set(1, 1.6, 1.2);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xbfe9d6, 0.8);
+    const rim = new THREE.DirectionalLight(0xdfe5ea, 0.8);
     rim.position.set(-1.2, 0.4, -1);
     scene.add(rim);
 
