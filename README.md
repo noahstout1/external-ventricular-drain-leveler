@@ -4,7 +4,7 @@
 
 **A wireless, self-correcting leveling system for external ventricular drains**
 
-[**Project website**](https://noahstout1.github.io/external-ventricular-drain-leveler/) · [Demo video](https://warpwire.duke.edu/w/0YYJAA/) · [Poster (PDF)](docs/assets/evd-leveler-poster.pdf) · [Schematics](hardware/schematics) · [CAD](hardware)
+[**Project website**](https://noahstout1.github.io/external-ventricular-drain-leveler/) · [Demo video](https://www.youtube.com/watch?v=McTqAr0q7Nw) · [Poster (PDF)](docs/assets/evd-leveler-poster.pdf) · [Schematics](hardware/schematics) · [CAD](hardware)
 
 ![Platform: ESP32](https://img.shields.io/badge/platform-ESP32-14213d) ![Arduino core 3.x](https://img.shields.io/badge/arduino--esp32-3.x-0f9d6b) ![Sensors: BMP581](https://img.shields.io/badge/sensors-BMP581-3b4a68) ![Status: research prototype](https://img.shields.io/badge/status-research%20prototype-f59e0b)
 
